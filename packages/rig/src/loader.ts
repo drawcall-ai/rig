@@ -5,6 +5,7 @@ import { cachedWeights } from './skin/cache.js'
 import type { SkeletonBone } from './skin/skeleton.js'
 import type { SkinReport } from './skin/weights.js'
 import { collect, dispose } from './resources.js'
+import { checkResolution } from './measure/voxelize.js'
 
 export interface RigRequest {
   /**
@@ -41,6 +42,7 @@ export class CachedRigLoader {
   constructor(private readonly options: CacheOptions = {}) {}
 
   async loadAsync({ object: create, skeleton, resolution = 128 }: RigRequest): Promise<RigResult> {
+    checkResolution(resolution, 'new CachedRigLoader().loadAsync({ ..., resolution: 128 })')
     const root = boneTree(skeleton)
     const object = await create()
     // Bound meshes replace the source meshes, whose geometry is owned as well

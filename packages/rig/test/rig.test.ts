@@ -163,7 +163,7 @@ import { makeCapsule } from './capsule.js'
     `grouped warning: ${coarse.warnings}`,
   )
 
-  await assert.rejects(Reflect.apply(skin, undefined, [tube(), rig(1.1), { resolution: 64 }]), /resolution must be a positive integer/)
+  await assert.rejects(Reflect.apply(skin, undefined, [tube(), rig(1.1), { resolution: 64 }]), /resolution must be a positive integer, e.g. skin\(scene, root, 256\)/)
   assert.throws(() => section(tube(), [{ y: 2 }], 0.5), /resolution must be a positive integer/)
 
   // Removing an old armature keeps what hangs off it: a marker, and the new root attached under an old bone
@@ -245,7 +245,8 @@ import { makeCapsule } from './capsule.js'
   assert.throws(() => pick(scene, { camera: '+y' }, []), /pick takes a non-empty list of points/)
   assert.throws(() => Reflect.apply(pick, undefined, [scene, { camera: '+x' }, [null]]), /pick: point 0: camera \+x looks along x; give y and z, e\.g\. \{ y: 0\.1, z: 0\.2 \}; got null/)
   assert.throws(() => Reflect.apply(pick, undefined, [scene, { camera: 'persp' }, [{ x: 0, y: 0 }]]), /unknown camera "persp"/)
-  assert.throws(() => pick(scene, { camera: '-z' }, [{ x: 0, y: 0 }], 0), /resolution must be a positive integer/)
+  assert.throws(() => Reflect.apply(pick, undefined, [scene, { camera: '+y', rotations: {} }, [{ x: 0, z: 0 }]]), /the view takes only camera, got rotations/)
+  assert.throws(() => pick(scene, { camera: '-z' }, [{ x: 0, y: 0 }], 0), /resolution must be a positive integer, e\.g\. pick\(scene, \{ camera: '-z' \}, \[\{ x: 0\.1, y: 0\.2 \}\], 256\)/)
 
   // A sweep returns one result per point, each the spans a single pick gives it
   const row = Array.from({ length: 50 }, (_, i) => ({ x: -0.6 + (1.2 * i) / 49, z: 0 }))

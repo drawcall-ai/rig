@@ -2,7 +2,7 @@
 
 import type * as THREE from 'three'
 import { gather } from './soup.js'
-import { computeVoxelVolume, isInside, type VoxelVolume } from './voxelize.js'
+import { checkResolution, computeVoxelVolume, isInside, type VoxelVolume } from './voxelize.js'
 
 export type Axis = 'x' | 'y' | 'z'
 
@@ -44,6 +44,7 @@ export function section(object: THREE.Object3D, planes: Plane[], resolution = 12
     if (entries.length === 1 && axis && typeof value === 'number' && Number.isFinite(value)) return [axis, value]
     throw new Error(`section: plane ${i} must name exactly one axis, e.g. { y: 0.5 }; got ${JSON.stringify(plane)}`)
   })
+  checkResolution(resolution, 'section(scene, [{ y: 0.5 }], 256)')
   const soup = gather(object)
   const volume = computeVoxelVolume(soup.positions, soup.indices, resolution)
   return cuts.map(([axis, value]) => cut(volume, axis, value))

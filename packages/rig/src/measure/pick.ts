@@ -4,7 +4,7 @@ import type * as THREE from 'three'
 import type { Vec3 } from '../vec3.js'
 import { AXES } from './section.js'
 import { gather } from './soup.js'
-import { cellAt, computeVoxelVolume, isInside } from './voxelize.js'
+import { cellAt, checkResolution, computeVoxelVolume, isInside } from './voxelize.js'
 
 export type AxisCamera = '+x' | '-x' | '+y' | '-y' | '+z' | '-z'
 
@@ -30,7 +30,9 @@ export interface Span {
  * Measures the scene in its current pose, as section() and skin() do. Spans are measured in whole voxels;
  * resolution = voxels along the longest axis (default 128).
  */
-export function pick(object: THREE.Object3D, { camera }: { camera: AxisCamera }, points: Point[], resolution = 128): Span[][] {
+export function pick(object: THREE.Object3D, view: { camera: AxisCamera }, points: Point[], resolution = 128): Span[][] {
+  const { camera, ...extra } = view
+  if (Object.keys(extra).length) throw new Error(`pick: the view takes only camera, got ${Object.keys(extra).join(', ')}`)
   if (!['+x', '-x', '+y', '-y', '+z', '-z'].includes(camera)) throw new Error(`pick: unknown camera ${JSON.stringify(camera)}; use one of +x, -x, +y, -y, +z, -z`)
   const along = 'xyz'.indexOf(camera[1])
   const [u, v] = [0, 1, 2].filter((a) => a !== along)
@@ -44,6 +46,7 @@ export function pick(object: THREE.Object3D, { camera }: { camera: AxisCamera },
     if (Object.keys(given).length === 2 && typeof pu === 'number' && typeof pv === 'number' && Number.isFinite(pu) && Number.isFinite(pv)) return [pu, pv]
     throw new Error(`pick: point ${i}: camera ${camera} looks along ${AXES[along]}; give ${AXES[u]} and ${AXES[v]}, e.g. ${example}; got ${JSON.stringify(point)}`)
   })
+  checkResolution(resolution, `pick(scene, { camera: '${camera}' }, [${example}], 256)`)
   const soup = gather(object)
   const volume = computeVoxelVolume(soup.positions, soup.indices, resolution)
   const face = (i: number) => volume.min[along] + i * volume.cellSize

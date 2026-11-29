@@ -20,7 +20,6 @@ export interface VoxelVolume {
 
 /** `resolution` cells along the longest axis. */
 export function computeVoxelVolume(positions: Float32Array, indices: Uint32Array, resolution: number): VoxelVolume {
-  checkResolution(resolution)
   const bounds = new Box3().setFromBufferAttribute(new BufferAttribute(positions, 3))
   const size = [bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z]
   const cellSize = Math.max(...size) / resolution
@@ -36,9 +35,12 @@ export function computeVoxelVolume(positions: Float32Array, indices: Uint32Array
   return { min, cellSize, dimensions, isInsideFlat, insideIndices: new Uint32Array(inside) }
 }
 
-/** Throws on anything but a positive integer: scripts pass it positionally, and e.g. { resolution: 512 } gives NaN cells. */
-export function checkResolution(resolution: number): void {
-  if (!Number.isInteger(resolution) || resolution <= 0) throw new Error(`resolution must be a positive integer, such as 128; got ${JSON.stringify(resolution)}`)
+/**
+ * Throws on anything but a positive integer, showing the call to write: scripts pass it positionally, and e.g.
+ * { resolution: 512 } gives NaN cells.
+ */
+export function checkResolution(resolution: number, example: string): void {
+  if (!Number.isInteger(resolution) || resolution <= 0) throw new Error(`resolution must be a positive integer, e.g. ${example}; got ${JSON.stringify(resolution)}`)
 }
 
 /** The [x, y, z] cell containing a world point; may lie outside the grid. */

@@ -36,7 +36,7 @@ export async function bind(
 ): Promise<{ report: SkinReport; skeleton: THREE.Skeleton }> {
   if (object instanceof THREE.Mesh) throw new Error('skin() needs a container: add the mesh to a Group or Scene first')
   if (object === root) throw new Error('skin() needs a model container separate from the root bone; use a Group or Scene')
-  checkResolution(resolution)
+  checkResolution(resolution, 'skin(scene, root, 256)')
   object.updateWorldMatrix(true, false)
   object.updateMatrixWorld(true)
   root.updateWorldMatrix(true, true)
