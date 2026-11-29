@@ -54,31 +54,24 @@ async function read(location: string, headers: Record<string, string>, credentia
   return response.arrayBuffer()
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('ModelLoader: invalid glTF resource definition')
-  return Object.fromEntries(Object.entries(value))
-}
-
-function resource(parser: GLTFParser, kind: string, index: number): Record<string, unknown> {
-  const json: unknown = parser.json
-  const list = record(json)[kind]
-  if (!Array.isArray(list)) throw new Error(`ModelLoader: missing glTF ${kind}`)
-  return record(list[index])
+/** The parts of the glTF JSON (see the glTF 2.0 schema) that name external resources. */
+interface Resources {
+  buffers?: { uri?: string }[]
+  images?: { uri?: string; bufferView?: number; mimeType?: string }[]
 }
 
 function resources(parser: GLTFParser, credentials: boolean): { name: string } {
+  const json: Resources = parser.json
   const original = parser.loadBuffer.bind(parser)
   parser.loadBuffer = (index) => {
-    const uri = resource(parser, 'buffers', index).uri
-    if (uri === undefined) return original(index)
-    if (typeof uri !== 'string') throw new Error('ModelLoader: buffer uri must be a string')
-    return readResource(parser, uri, credentials)
+    const uri = json.buffers?.[index]?.uri
+    return uri === undefined ? original(index) : readResource(parser, uri, credentials)
   }
   const cache = new Map<number, Promise<DataTexture>>()
   parser.loadImageSource = (index) => {
     let pending = cache.get(index)
     if (!pending) {
-      pending = image(parser, index, credentials)
+      pending = image(parser, json.images?.[index] ?? {}, index, credentials)
       cache.set(index, pending)
     }
     return pending.then((texture) => texture.clone())
@@ -100,20 +93,16 @@ async function readResource(parser: GLTFParser, uri: string, credentials: boolea
   }
 }
 
-async function image(parser: GLTFParser, index: number, credentials: boolean): Promise<DataTexture> {
-  const source = resource(parser, 'images', index)
+async function image(parser: GLTFParser, source: NonNullable<Resources['images']>[number], index: number, credentials: boolean): Promise<DataTexture> {
   let data: ArrayBuffer
-  if (typeof source.bufferView === 'number') {
-    const dependency: unknown = await parser.getDependency('bufferView', source.bufferView)
-    if (!(dependency instanceof ArrayBuffer)) throw new Error(`ModelLoader: image ${index} bufferView is not binary data`)
-    data = dependency
-  } else if (typeof source.uri === 'string') data = await readResource(parser, source.uri, credentials)
+  if (source.bufferView !== undefined) data = await parser.getDependency('bufferView', source.bufferView)
+  else if (source.uri !== undefined) data = await readResource(parser, source.uri, credentials)
   else throw new Error(`ModelLoader: image ${index} has neither a uri nor a bufferView`)
   const decoded = await loadImage(Buffer.from(data))
   const context = createCanvas(decoded.width, decoded.height).getContext('2d')
   context.drawImage(decoded, 0, 0)
   const texture = new DataTexture(context.getImageData(0, 0, decoded.width, decoded.height).data, decoded.width, decoded.height)
-  if (typeof source.mimeType === 'string') texture.userData.mimeType = source.mimeType
+  texture.userData.mimeType = source.mimeType
   texture.needsUpdate = true
   return texture
 }
