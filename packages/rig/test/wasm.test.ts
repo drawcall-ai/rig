@@ -37,7 +37,7 @@ function hash(weights: WeightBuffers): string {
     .update(weights.count).digest('hex')
 }
 
-// Captured from the pre-WASM JavaScript kernel (07c8c98), including inactive slots.
+// Exact kernel output, including inactive slots, for every worker count.
 const cases = [
   { cap: 0, iterations: 0, hash: 'a326fda63dc2985e6c0ad71c449fc997a2431a86a168813e4c511fe713766bcd' },
   { cap: 1, iterations: 1, hash: '19befd6d69d6a13cc9e7638ef559217461c598c7149836fa54fe6cdfadf04b06' },
@@ -57,7 +57,7 @@ for (const expected of cases) {
           worker.postMessage(task, [])
         })))
       assert.deepEqual(iterations, Array(count).fill(expected.iterations), `cap ${expected.cap}, ${count} workers: convergence`)
-      assert.equal(hash(work.result(iterations[0])), expected.hash, `cap ${expected.cap}, ${count} workers: exact JS output`)
+      assert.equal(hash(work.result(iterations[0])), expected.hash, `cap ${expected.cap}, ${count} workers: exact output`)
     } finally {
       await Promise.all(workers.map((worker) => worker.terminate()))
     }
