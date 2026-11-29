@@ -18,18 +18,11 @@ export class ModelLoader extends BaseLoader {
     // As GLTFLoader does: the manager modifies the requested URL, while resources resolve against the unmodified one.
     const location = this.manager.resolveURL(this.path + url)
     const base = this.resourcePath || (this.path ? LoaderUtils.resolveURL(LoaderUtils.extractUrlBase(url), this.path) : LoaderUtils.extractUrlBase(url))
-    this.manager.itemStart(location)
-    read(location, this.requestHeader, this.withCredentials)
-      .then((data) => {
-        onProgress?.(new ReadProgress(data.byteLength))
-        return this.parseAsync(data, base)
-      })
-      .then(onLoad, (error: unknown) => {
-        this.manager.itemError(location)
-        if (onError) onError(error)
-        else console.error(error)
-      })
-      .finally(() => this.manager.itemEnd(location))
+    track(this.manager, location, async () => {
+      const data = await read(location, this.requestHeader, this.withCredentials)
+      onProgress?.(new ReadProgress(data.byteLength))
+      return this.parseAsync(data, base)
+    }).then(onLoad, onError ?? console.error)
   }
 }
 
@@ -79,12 +72,17 @@ function resources(parser: GLTFParser, credentials: boolean): { name: string } {
   return { name: 'rig_node_resources' }
 }
 
-async function readResource(parser: GLTFParser, uri: string, credentials: boolean): Promise<ArrayBuffer> {
+function readResource(parser: GLTFParser, uri: string, credentials: boolean): Promise<ArrayBuffer> {
   const manager: LoadingManager = parser.options.manager
   const location = manager.resolveURL(LoaderUtils.resolveURL(uri, parser.options.path))
+  return track(manager, location, () => read(location, parser.options.requestHeader, credentials))
+}
+
+/** Reports the work on `location` to the loading manager, as three's loaders do. */
+async function track<T>(manager: LoadingManager, location: string, work: () => Promise<T>): Promise<T> {
   manager.itemStart(location)
   try {
-    return await read(location, parser.options.requestHeader, credentials)
+    return await work()
   } catch (error) {
     manager.itemError(location)
     throw error

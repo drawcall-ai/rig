@@ -1,5 +1,6 @@
 /** Whether a triangle soup encloses a solid, and how much. */
 
+import { Box3, BufferAttribute, Vector3 } from 'three'
 import { weld } from './topology.js'
 
 /** Vertices this close, relative to the mesh's extent, are one: procedural seams can differ by rounding. */
@@ -17,7 +18,8 @@ export interface Solid {
  * edges and sums the signed tetrahedra. Inside-out parts subtract from the volume.
  */
 export function solid(positions: Float32Array, indices: Uint32Array): Solid {
-  const vertex = weld(positions, extent(positions) * WELD_TOLERANCE)
+  const size = new Box3().setFromBufferAttribute(new BufferAttribute(positions, 3)).getSize(new Vector3())
+  const vertex = weld(positions, Math.max(size.x, size.y, size.z, 0) * WELD_TOLERANCE)
   const count = vertex.length
   const edges = new Map<number, number>()
   let sixfold = 0
@@ -43,18 +45,4 @@ function tetrahedron(p: Float32Array, a: number, b: number, c: number): number {
   const crossY = p[b + 2] * p[c] - p[b] * p[c + 2]
   const crossZ = p[b] * p[c + 1] - p[b + 1] * p[c]
   return p[a] * crossX + p[a + 1] * crossY + p[a + 2] * crossZ
-}
-
-/** The longest side of the bounding box. */
-function extent(positions: Float32Array): number {
-  let longest = 0
-  for (let axis = 0; axis < 3; axis++) {
-    let min = Infinity, max = -Infinity
-    for (let i = axis; i < positions.length; i += 3) {
-      min = Math.min(min, positions[i])
-      max = Math.max(max, positions[i])
-    }
-    longest = Math.max(longest, max - min)
-  }
-  return longest
 }
