@@ -57,13 +57,11 @@ export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] 
     if (index === undefined) throw new Error(`bone "${bone.name}" has unknown parent "${bone.parent}"`)
     return index
   })
-  for (let i = 0; i < bones.length; i++) {
-    const seen = new Set<number>()
-    for (let j = i; j >= 0; j = parentIndices[j]) {
-      if (seen.has(j)) throw new Error(`bone "${bones[i].name}" is part of a parent cycle`)
-      seen.add(j)
+  parentIndices.forEach((_, i) => {
+    for (let j = i, steps = 0; j >= 0; j = parentIndices[j], steps++) {
+      if (steps > bones.length) throw new Error(`bone "${bones[i].name}" is part of a parent cycle`)
     }
-  }
+  })
 
   const children = bones.map((): number[] => [])
   parentIndices.forEach((parent, i) => parent >= 0 && children[parent].push(i))

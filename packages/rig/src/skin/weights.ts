@@ -48,9 +48,8 @@ export interface SkinSolution {
 }
 
 /**
- * Skin weights for a triangle soup in world space. Explicit pieces bind rigidly;
- * deforming segments use voxel weights.
- * Weight slots index `skeleton`.
+ * Skin weights for a triangle soup in world space. Explicit pieces bind rigidly; deforming segments use voxel
+ * weights, so a fully rigid skeleton needs no voxelization. Weight slots index `skeleton`.
  */
 export async function computeWeights(
   positions: Float32Array,
@@ -61,24 +60,20 @@ export async function computeWeights(
   const bones = resolveSkeleton(skeleton)
   const { closed, volume } = solid(positions, indices)
   const lines = boneLines(bones)
-  if (lines.length === 0) {
-    const count = positions.length / 3
-    const skinIndices = new Uint16Array(count * 4)
-    const skinWeights = new Float32Array(count * 4)
-    const pinned = bindPieces(bones, positions, indices, skinIndices, skinWeights)
+  const count = positions.length / 3
+  const voxels = lines.length ? computeVoxelVolume(positions, indices, resolution) : undefined
+  const { skinIndices, skinWeights } = voxels ? await solve(positions, voxels, lines)
+    : { skinIndices: new Uint16Array(count * 4), skinWeights: new Float32Array(count * 4) }
+  // Pieces first: their vertices are settled and must not count as unreached or bleeding
+  const pinned = bindPieces(bones, positions, indices, skinIndices, skinWeights)
+  if (!voxels) {
     if (pinned.size !== count) {
       throw new Error(`rigid skeleton leaves ${count - pinned.size} vertices unassigned; assign every model piece to a bone or add a deforming segment`)
     }
-    const reports = boneReports(bones, positions, skinIndices, skinWeights)
-    return { skinIndices, skinWeights, report: { warnings: [], bones: reports, closed, volume } }
+    return { skinIndices, skinWeights, report: { warnings: [], bones: boneReports(bones, positions, skinIndices, skinWeights), closed, volume } }
   }
-  const voxels = computeVoxelVolume(positions, indices, resolution)
-  const { skinIndices, skinWeights } = await solve(positions, voxels, lines)
-  // Pieces first: their vertices are settled and must not count as unreached or bleeding
-  const pinned = bindPieces(bones, positions, indices, skinIndices, skinWeights)
   const unreached = bindUnreached(positions, skinIndices, skinWeights, lines)
-  const reports = boneReports(bones, positions, skinIndices, skinWeights)
-  bones.forEach((bone, index) => { if (bone.deform) reports[index].inside = insideFraction(voxels, bone) })
+  const reports = boneReports(bones, positions, skinIndices, skinWeights, voxels)
   const warnings = skinWarnings({ bones, lines, positions, volume: voxels, resolution, skinIndices, skinWeights, reports, pinned, unreached })
   return { skinIndices, skinWeights, report: { warnings, bones: reports, closed, volume } }
 }
@@ -103,70 +98,48 @@ function bindUnreached(positions: Float32Array, indices: Uint16Array, weights: F
 }
 
 /** Bones with `pieces` get those separate mesh pieces 100%. Returns the vertices bound this way. */
-function bindPieces(
-  bones: ResolvedBone[],
-  positions: Float32Array,
-  indices: Uint32Array,
-  skinIndices: Uint16Array,
-  skinWeights: Float32Array,
-): Set<number> {
+function bindPieces(bones: ResolvedBone[], positions: Float32Array, indices: Uint32Array, skinIndices: Uint16Array, skinWeights: Float32Array): Set<number> {
   const pinned = new Set<number>()
   if (!bones.some((bone) => bone.pieces?.length)) return pinned
   const pieces = meshPieces(positions, indices)
-  const assigned = new Map<number, string>()
+  const owners = new Map<number, string>()
   bones.forEach((bone, b) => {
     for (const index of bone.pieces ?? []) {
-      const owner = assigned.get(index)
+      const owner = owners.get(index)
       if (owner !== undefined) throw new Error(`piece ${index} is assigned to both "${owner}" and "${bone.name}"; assign each piece to only one bone`)
       const piece = pieces[index]
       if (!piece) throw new Error(`bone "${bone.name}" names piece ${index}, but the model has ${pieces.length} pieces (0..${pieces.length - 1})`)
-      assigned.set(index, bone.name)
+      owners.set(index, bone.name)
       for (const v of piece.vertices) {
         pinned.add(v)
-        skinIndices.fill(0, v * 4, v * 4 + 4)
-        skinWeights.fill(0, v * 4, v * 4 + 4)
-        skinIndices[v * 4] = b
-        skinWeights[v * 4] = 1
+        skinIndices.fill(0, v * 4, v * 4 + 4).fill(b, v * 4, v * 4 + 1)
+        skinWeights.fill(0, v * 4, v * 4 + 4).fill(1, v * 4, v * 4 + 1)
       }
     }
   })
   return pinned
 }
 
-function boneReports(
-  bones: ResolvedBone[],
-  positions: Float32Array,
-  skinIndices: Uint16Array,
-  skinWeights: Float32Array,
-): BoneReport[] {
+function boneReports(bones: ResolvedBone[], positions: Float32Array, skinIndices: Uint16Array, skinWeights: Float32Array, voxels?: VoxelVolume): BoneReport[] {
   const reports: BoneReport[] = bones.map((bone) => ({
     name: bone.name,
-    inside: 0,
+    inside: voxels && bone.deform ? insideFraction(voxels, bone) : 0,
     vertices: 0,
     weighted: 0,
     min: null,
     max: null,
   }))
-
-  const min = bones.map(() => [Infinity, Infinity, Infinity])
-  const max = bones.map(() => [-Infinity, -Infinity, -Infinity])
   for (let v = 0; v < positions.length / 3; v++) {
     let slot = 0
     for (let k = 0; k < 4; k++) {
       if (skinWeights[v * 4 + k] >= 0.1) reports[skinIndices[v * 4 + k]].weighted++
       if (skinWeights[v * 4 + k] > skinWeights[v * 4 + slot]) slot = k
     }
-    const bone = skinIndices[v * 4 + slot]
-    reports[bone].vertices++
-    for (let a = 0; a < 3; a++) {
-      min[bone][a] = Math.min(min[bone][a], positions[v * 3 + a])
-      max[bone][a] = Math.max(max[bone][a], positions[v * 3 + a])
-    }
-  }
-  for (const [i, report] of reports.entries()) {
-    if (report.vertices === 0) continue
-    report.min = [min[i][0], min[i][1], min[i][2]]
-    report.max = [max[i][0], max[i][1], max[i][2]]
+    const report = reports[skinIndices[v * 4 + slot]]
+    report.vertices++
+    const p: Vec3 = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]]
+    report.min = report.min ? [Math.min(report.min[0], p[0]), Math.min(report.min[1], p[1]), Math.min(report.min[2], p[2])] : p
+    report.max = report.max ? [Math.max(report.max[0], p[0]), Math.max(report.max[1], p[1]), Math.max(report.max[2], p[2])] : p
   }
   return reports
 }

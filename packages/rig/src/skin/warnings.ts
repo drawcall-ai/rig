@@ -1,8 +1,7 @@
 /**
- * What a solve found that may need a change, as warnings for the skin report:
- * bones outside the mesh, bones that get no vertices (with a joint position
- * that fixes it where there is one), weight that crossed between touching
- * parts, and vertices no bone reached.
+ * What a solve found that may need a change, as warnings for the skin report: bones outside the mesh, bones that get
+ * no vertices (with a joint position that fixes it where there is one), weight that crossed between touching parts,
+ * and vertices no bone reached.
  */
 
 import { cellAt, isInside, type VoxelVolume } from '../measure/voxelize.js'
@@ -34,25 +33,24 @@ export function skinWarnings(outcome: Outcome): string[] {
   const warnings: string[] = []
   // Bones with no vertices of their own and no gap between vertex rings: their part is small on this grid
   const small: { name: string; thickness: number; length: number }[] = []
-  for (const [i, bone] of reports.entries()) {
+  for (const [i, { name, inside, vertices, weighted }] of reports.entries()) {
     if (!bones[i].deform) continue
-    if (bone.inside === 0) {
-      warnings.push(`bone "${bone.name}": its segment lies outside the mesh, so it gets no weights`)
+    if (inside === 0) {
+      warnings.push(`bone "${name}": its segment lies outside the mesh, so it gets no weights`)
       continue
     }
-    if (bone.inside < 0.5) {
-      warnings.push(`bone "${bone.name}": only ${Math.round(bone.inside * 100)}% of its segment lies inside the mesh, and only that part attracts weights`)
+    if (inside < 0.5) {
+      warnings.push(`bone "${name}": only ${Math.round(inside * 100)}% of its segment lies inside the mesh, and only that part attracts weights`)
     }
-    if (bone.vertices > 0) continue
+    if (vertices > 0) continue
     const gap = ringGap(bones, i, positions, volume.cellSize)
     if (!gap) {
-      small.push({ name: bone.name, thickness: thickness(bones[i], volume), length: Math.round(boneLength(bones[i]) / volume.cellSize) })
+      small.push({ name, thickness: thickness(bones[i], volume), length: Math.round(boneLength(bones[i]) / volume.cellSize) })
       continue
     }
-    const child = bones[bones[i].children[0]].name
     warnings.push(
-      `bone "${bone.name}" is the main influence of no vertex (${bone.weighted} vertices have >=10% weight): ` +
-        `no ring of vertices lies between its joint and "${child}"'s, common on low-poly meshes. It still bends its children. ` +
+      `bone "${name}" is the main influence of no vertex (${weighted} vertices have >=10% weight): ` +
+        `no ring of vertices lies between its joint and "${bones[bones[i].children[0]].name}"'s, common on low-poly meshes. It still bends its children. ` +
         `With its joint at about ${format(gap)}, a ring would lie between them.`,
     )
   }
@@ -78,9 +76,8 @@ const format = (p: Vec3) => `[${p.map((n) => +n.toPrecision(4)).join(', ')}]`
 
 /** "low-high", or one number when they match; values at `max` or above show as "max+". */
 function range(values: number[], max = Infinity): string {
-  const [low, high] = [Math.min(...values), Math.max(...values)]
-  const show = (n: number) => (n >= max ? `${max}+` : `${n}`)
-  return low === high ? show(low) : `${show(low)}-${show(high)}`
+  const [low, high] = [Math.min(...values), Math.max(...values)].map((n) => (n >= max ? `${max}+` : `${n}`))
+  return low === high ? low : `${low}-${high}`
 }
 
 /**
@@ -89,14 +86,12 @@ function range(values: number[], max = Infinity): string {
  */
 function thickness(bone: ResolvedBone, volume: VoxelVolume): number {
   const middle = cellAt(volume, [0, 1, 2].map((a) => (bone.position[a] + bone.tail[a]) / 2))
-  const reach = Math.ceil(MAX_THICKNESS / 2)
-  for (let r = 1; r <= reach; r++) {
+  for (let r = 1; r <= Math.ceil(MAX_THICKNESS / 2); r++) {
     for (let x = -r; x <= r; x++) {
       for (let y = -r; y <= r; y++) {
         for (let z = -r; z <= r; z++) {
           const d2 = x * x + y * y + z * z
-          if (d2 > r * r || d2 <= (r - 1) * (r - 1)) continue
-          if (!isInside(volume, [middle[0] + x, middle[1] + y, middle[2] + z])) return 2 * r - 1
+          if (d2 <= r * r && d2 > (r - 1) * (r - 1) && !isInside(volume, [middle[0] + x, middle[1] + y, middle[2] + z])) return 2 * r - 1
         }
       }
     }
@@ -113,29 +108,25 @@ function thickness(bone: ResolvedBone, volume: VoxelVolume): number {
 function ringGap(bones: ResolvedBone[], index: number, positions: Float32Array, cellSize: number): Vec3 | null {
   const bone = bones[index]
   if (bone.parentIndex < 0) return null
-  const a = bones[bone.parentIndex].position
-  const b = bone.position
-  const c = bone.tail
-  const lengths = [distance(a, b), boneLength(bone)]
+  const chain: [Vec3, Vec3][] = [[bones[bone.parentIndex].position, bone.position], [bone.position, bone.tail]]
+  const lengths = [distance(...chain[0]), boneLength(bone)]
   const total = lengths[0] + lengths[1]
   if (!(total > 0)) return null
   const radius = total * 0.35
-  // Arc-length position along the two-segment chain of every vertex close to it
+  // Arc-length position along the two-segment chain of every vertex close to it, not past the chain's ends
   const along: number[] = []
   for (let v = 0; v < positions.length / 3; v++) {
     let best = Infinity
     let s = 0
     let beyond = false
-    for (const [k, [p, q]] of [[a, b], [b, c]].entries()) {
+    for (const [k, [p, q]] of chain.entries()) {
       const raw = segmentParameter(positions, v * 3, p, q)
       const t = Math.max(0, Math.min(1, raw))
       const dist = distanceSqAt(positions, v * 3, p, q, t)
-      if (dist < best) {
-        best = dist
-        s = (k === 0 ? 0 : lengths[0]) + t * lengths[k]
-        // Past the chain's ends (not just past the middle joint) doesn't count
-        beyond = (k === 0 && raw < -1e-6) || (k === 1 && raw > 1 + 1e-6)
-      }
+      if (dist >= best) continue
+      best = dist
+      s = (k === 0 ? 0 : lengths[0]) + t * lengths[k]
+      beyond = (k === 0 && raw < -1e-6) || (k === 1 && raw > 1 + 1e-6)
     }
     if (best < radius * radius && !beyond) along.push(s)
   }
@@ -151,56 +142,46 @@ function ringGap(bones: ResolvedBone[], index: number, positions: Float32Array, 
     if (pick === null || Math.abs(middle - lengths[0]) < Math.abs(pick - lengths[0])) pick = middle
   }
   if (pick === null) return null
-  const [p, q, t] = pick <= lengths[0] ? [a, b, pick / lengths[0]] : [b, c, (pick - lengths[0]) / lengths[1]]
+  const [[p, q], t] = pick <= lengths[0] ? [chain[0], pick / lengths[0]] : [chain[1], (pick - lengths[0]) / lengths[1]]
   return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]
 }
 
 /**
- * Weight that crossed a gap: a bone holding >= 10% on vertices that lie clearly
- * nearer a bone on another branch of the skeleton (a thigh on the
- * other leg, an arm on the chest it touches). Reported per bone pair.
+ * Weight that crossed a gap: a bone holding >= 10% on vertices that lie clearly nearer a bone on another branch of
+ * the skeleton (a thigh on the other leg, an arm on the chest it touches), reported per bone pair. Overlap along one
+ * chain (shin onto its own foot) is normal blending.
  */
 function findBleed({ bones, lines, positions, skinIndices, skinWeights, pinned }: Outcome): { from: string; onto: string; vertices: number; center: Vec3 }[] {
-  // Overlap along one chain (shin onto its own foot) is normal blending; only separate branches count
   const ancestor = (a: number, b: number) => {
     for (let i = bones[b].parentIndex; i >= 0; i = bones[i].parentIndex) if (i === a) return true
     return false
   }
-  const related = (a: number, b: number) => a === b || ancestor(a, b) || ancestor(b, a)
   // Per bone pair: vertex count and the sum of their positions
-  const found = new Map<string, { count: number; sum: [number, number, number] }>()
+  const found = new Map<number, { from: number; onto: number; count: number; sum: [number, number, number] }>()
+  const distanceSq = new Float64Array(bones.length)
   for (let v = 0; v < positions.length / 3; v++) {
     if (pinned.has(v)) continue
-    const distanceSq = new Map<number, number>()
+    distanceSq.fill(Infinity)
     for (const line of lines) {
-      const d = segmentDistanceSq(positions, v * 3, line.start, line.end)
-      distanceSq.set(line.boneIndex, Math.min(distanceSq.get(line.boneIndex) ?? Infinity, d))
+      distanceSq[line.boneIndex] = Math.min(distanceSq[line.boneIndex], segmentDistanceSq(positions, v * 3, line.start, line.end))
     }
-    let nearest = -1
-    let nearestSq = Infinity
-    for (const [bone, d] of distanceSq) {
-      if (nearest >= 0 && d >= nearestSq) continue
-      nearest = bone
-      nearestSq = d
-    }
+    let nearest = 0
+    distanceSq.forEach((d, bone) => { if (d < distanceSq[nearest]) nearest = bone })
     for (let k = 0; k < 4; k++) {
       const bone = skinIndices[v * 4 + k]
-      if (skinWeights[v * 4 + k] < 0.1 || related(bone, nearest)) continue
+      if (skinWeights[v * 4 + k] < 0.1 || bone === nearest || ancestor(bone, nearest) || ancestor(nearest, bone)) continue
       // Clearly nearer: at least twice as far (4x squared) from the weighted bone as from the nearest one
-      if ((distanceSq.get(bone) ?? Infinity) < 4 * nearestSq) continue
-      const key = `${bone}>${nearest}`
-      const entry = found.get(key) ?? { count: 0, sum: [0, 0, 0] }
+      if (distanceSq[bone] < 4 * distanceSq[nearest]) continue
+      const key = bone * bones.length + nearest
+      const entry = found.get(key) ?? { from: bone, onto: nearest, count: 0, sum: [0, 0, 0] }
       entry.count++
       for (let a = 0; a < 3; a++) entry.sum[a] += positions[v * 3 + a]
       found.set(key, entry)
     }
   }
   const minimum = Math.max(25, 0.005 * (positions.length / 3))
-  return [...found]
-    .filter(([, { count }]) => count >= minimum)
-    .map(([key, { count, sum }]) => {
-      const [from, onto] = key.split('>').map(Number)
-      return { from: bones[from].name, onto: bones[onto].name, vertices: count, center: [sum[0] / count, sum[1] / count, sum[2] / count] satisfies Vec3 }
-    })
+  return [...found.values()]
+    .filter(({ count }) => count >= minimum)
+    .map(({ from, onto, count, sum }) => ({ from: bones[from].name, onto: bones[onto].name, vertices: count, center: [sum[0] / count, sum[1] / count, sum[2] / count] satisfies Vec3 }))
     .sort((p, q) => q.vertices - p.vertices)
 }
