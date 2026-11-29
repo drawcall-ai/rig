@@ -14,6 +14,8 @@
   "homepage": "https://github.com/drawcall-ai/rig#readme",
   "type": "module",
   "main": "./dist/node.js",
+  "browser": "./dist/index.js",
+  "types": "./dist/node.d.ts",
   "imports": {
     "#worker": {
       "node": "./dist/skin/worker/node.js",
@@ -22,18 +24,6 @@
     "#listen": {
       "node": "./dist/skin/worker/listen/node.js",
       "default": "./dist/skin/worker/listen/browser.js"
-    }
-  },
-  "exports": {
-    ".": {
-      "node": {
-        "types": "./dist/node.d.ts",
-        "default": "./dist/node.js"
-      },
-      "default": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
     }
   },
   "publishConfig": {
@@ -69,6 +59,5 @@
   "peerDependencies": {
     "three": ">=0.170.0",
     "@drawcall/cache": "^0.8.2"
-  },
-  "types": "./dist/node.d.ts"
+  }
 }
