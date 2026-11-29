@@ -6,7 +6,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { solveSkinWeights } from '../src/skin/solve.js'
+import { solve } from '../src/skin/solve.js'
 import { computeVoxelVolume as voxelize } from '../src/measure/voxelize.js'
 import { makeCapsule, makeCapsuleBones } from './capsule.js'
 import { computeBoneAssignment } from './reference/bone-assignment.js'
@@ -39,7 +39,7 @@ const numVertices = mesh.positions.length / 3
 
 for (const config of configs) {
   const volume = computeVoxelVolume(mesh.positions, mesh.indices, { resolution: config.resolution })
-  const ours = voxelize(mesh.positions, mesh.indices, { resolution: config.resolution })
+  const ours = voxelize(mesh.positions, mesh.indices, config.resolution)
   assert.deepEqual(ours.dimensions, volume.dimensions, `${config.name}: grid dimensions differ`)
   assert.deepEqual(ours.isInsideFlat, volume.isInsideFlat, `${config.name}: voxel occupancy differs`)
 
@@ -50,13 +50,7 @@ for (const config of configs) {
   })
   const reference = computeSkinWeights(mesh.positions, volume, assignment)
 
-  const solved = await solveSkinWeights({
-    positions: mesh.positions,
-    volume,
-    boneLines: bones,
-    blurIterations: config.blurIterations,
-    orientationWeight: config.orientationWeight,
-  })
+  const solved = await solve(mesh.positions, volume, bones, config.blurIterations)
 
   let maxDiff = 0
   for (let v = 0; v < numVertices; v++) {

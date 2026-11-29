@@ -8,7 +8,7 @@ import { solid } from '../measure/solid.js'
 import { cellAt, computeVoxelVolume, isInside, type VoxelVolume } from '../measure/voxelize.js'
 import { segmentDistanceSq, type Vec3 } from '../vec3.js'
 import { boneLength, boneLines, resolveSkeleton, type ResolvedBone, type SkeletonBone } from './skeleton.js'
-import { solveSkinWeights, type BoneLine } from './solve.js'
+import { solve, type BoneLine } from './solve.js'
 import { skinWarnings } from './warnings.js'
 
 export interface BoneReport {
@@ -47,11 +47,6 @@ export interface SkinSolution {
   report: SkinReport
 }
 
-/** Weight smoothing passes (stops early on convergence). */
-const BLUR_ITERATIONS = 100
-/** Penalty for voxels off the ends of a bone rather than beside it. */
-const ORIENTATION_WEIGHT = 2
-
 /**
  * Skin weights for a triangle soup in world space. Explicit pieces bind rigidly;
  * deforming segments use voxel weights.
@@ -77,8 +72,8 @@ export async function computeWeights(
     const reports = boneReports(bones, positions, skinIndices, skinWeights)
     return { skinIndices, skinWeights, report: { warnings: [], bones: reports, closed, volume } }
   }
-  const voxels = computeVoxelVolume(positions, indices, { resolution })
-  const { skinIndices, skinWeights } = await solveSkinWeights({ positions, volume: voxels, boneLines: lines, blurIterations: BLUR_ITERATIONS, orientationWeight: ORIENTATION_WEIGHT })
+  const voxels = computeVoxelVolume(positions, indices, resolution)
+  const { skinIndices, skinWeights } = await solve(positions, voxels, lines)
   // Pieces first: their vertices are settled and must not count as unreached or bleeding
   const pinned = bindPieces(bones, positions, indices, skinIndices, skinWeights)
   const unreached = bindUnreached(positions, skinIndices, skinWeights, lines)
