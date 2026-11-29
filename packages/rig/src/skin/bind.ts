@@ -10,16 +10,13 @@ import { computeWeights } from './worker.js'
 import { assertTRS } from './rest.js'
 
 /**
- * Binds every mesh under a container `object` (such as a Scene or Group) to a skeleton: either the bone
- * tree under a root `THREE.Bone`, or the skeleton as data, built into bones as CachedRigLoader does (find a bound
- * bone afterwards with `object.getObjectByName`). Either way the bound bones are those very objects:
- * computes skin weights from a snapshot in a worker and replaces each mesh
- * with a THREE.SkinnedMesh at the scene root (vertices baked into that root's coordinates, preserving
- * the current world-space bind pose) and removes any previous armature. Attaches an unparented `root` under `object`, preserving its world-space joints. Resolution =
- * voxels along the longest axis (default 128), as in section(). Returns per-bone results and warnings that
- * describe what the solver found. Attachments requiring shear fail before reparenting; bake nonuniform
- * scale into the model first. Geometry and bind transforms are captured before the worker starts;
- * bone animation and model placement may continue while it runs.
+ * Binds every mesh under a container `object` (such as a Scene or Group) to a skeleton: the bone tree under a root
+ * `THREE.Bone`, attached under `object` in place when unparented, or the skeleton as data, built into bones as
+ * CachedRigLoader does (find them with `object.getObjectByName`). Computes weights in a worker from a snapshot of the
+ * current pose, which becomes the bind pose, so animation may continue meanwhile; then replaces each mesh with a
+ * THREE.SkinnedMesh at the container's root and removes any previous armature, keeping what hangs off it.
+ * Resolution = voxels along the longest axis (default 128). Attachments requiring shear fail before anything changes;
+ * bake nonuniform scale into the model first.
  */
 export async function skin<Name extends string>(
   object: THREE.Object3D,
@@ -52,12 +49,10 @@ export async function bind(
   const attachments = oldBones.flatMap((bone) => bone.children.filter((child) => !old.has(child) && !(child instanceof THREE.Mesh)))
   const bindMatrix = object.matrixWorld.clone()
   const worldToModel = bindMatrix.clone().invert()
+  const attachable = (child: THREE.Object3D, worldToModel: THREE.Matrix4) => assertTRS(worldToModel.clone().multiply(child.matrixWorld),
+    `skin(): attaching "${child.name}" would require shear; bake nonuniform scale before skin`)
   // Validate every planned attachment before changing the source scene or replacing geometry.
-  const planned = root.parent ? attachments : [root, ...attachments]
-  for (const child of planned) {
-    const local = worldToModel.clone().multiply(child.matrixWorld)
-    assertTRS(local, `skin(): attaching "${child.name}" would require shear; bake nonuniform scale before skin`)
-  }
+  for (const child of root.parent ? attachments : [root, ...attachments]) attachable(child, worldToModel)
   if (!root.parent) object.attach(root)
   root.updateWorldMatrix(true, true)
   const soup = gather(object)
@@ -77,8 +72,8 @@ export async function bind(
       const bound = new THREE.SkinnedMesh(geometry, mesh.material)
       bound.name = mesh.name
       bound.userData = { ...mesh.userData }
-      if (mesh.morphTargetInfluences) bound.morphTargetInfluences = [...mesh.morphTargetInfluences]
-      if (mesh.morphTargetDictionary) bound.morphTargetDictionary = { ...mesh.morphTargetDictionary }
+      bound.morphTargetInfluences = mesh.morphTargetInfluences?.slice()
+      bound.morphTargetDictionary = mesh.morphTargetDictionary && { ...mesh.morphTargetDictionary }
       return { mesh, bound, offset, count }
     })
     const { skinIndices, skinWeights, report } = await solve(soup.positions, soup.indices, worldSkeleton, resolution)
@@ -87,8 +82,7 @@ export async function bind(
     const currentWorldToModel = object.matrixWorld.clone().invert()
     for (const child of attachments) {
       child.updateWorldMatrix(true, false)
-      assertTRS(currentWorldToModel.clone().multiply(child.matrixWorld),
-        `skin(): attaching "${child.name}" would require shear; bake nonuniform scale before skin`)
+      attachable(child, currentWorldToModel)
     }
     const three = new THREE.Skeleton(bones, inverses)
     for (const { mesh, bound, offset, count } of prepared) {
