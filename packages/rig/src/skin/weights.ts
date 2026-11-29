@@ -139,7 +139,7 @@ function boneReports(bones: ResolvedBone[], positions: Float32Array, skinIndices
     report.vertices++
     const p: Vec3 = [positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]]
     report.min = report.min ? [Math.min(report.min[0], p[0]), Math.min(report.min[1], p[1]), Math.min(report.min[2], p[2])] : p
-    report.max = report.max ? [Math.max(report.max[0], p[0]), Math.max(report.max[1], p[1]), Math.max(report.max[2], p[2])] : p
+    report.max = report.max ? [Math.max(report.max[0], p[0]), Math.max(report.max[1], p[1]), Math.max(report.max[2], p[2])] : [...p]
   }
   return reports
 }

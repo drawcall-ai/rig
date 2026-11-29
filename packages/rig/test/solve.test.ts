@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { computeVoxelVolume } from '../src/measure/voxelize.js'
 import { solve } from '../src/skin/solve.js'
 import { makeCapsule, makeCapsuleBones } from './capsule.js'
-
-function hash(...arrays: ArrayBufferView[]): string {
-  const digest = createHash('sha256')
-  for (const array of arrays) digest.update(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))
-  return digest.digest('hex').slice(0, 16)
-}
+import { hash } from './hash.js'
 
 // Voxels and weights are deterministic down to the bit, so any change to them shows here and must be deliberate.
 // The cases cover a capped blur, the blur's early exit, and the hard assignment without blur.

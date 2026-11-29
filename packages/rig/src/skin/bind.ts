@@ -49,7 +49,7 @@ export async function bind(
   const attachments = oldBones.flatMap((bone) => bone.children.filter((child) => !old.has(child) && !(child instanceof THREE.Mesh)))
   const bindMatrix = object.matrixWorld.clone()
   const worldToModel = bindMatrix.clone().invert()
-  const attachable = (child: THREE.Object3D, worldToModel: THREE.Matrix4) => assertTRS(worldToModel.clone().multiply(child.matrixWorld),
+  const attachable = (child: THREE.Object3D, toModel: THREE.Matrix4) => assertTRS(toModel.clone().multiply(child.matrixWorld),
     `skin(): attaching "${child.name}" would require shear; bake nonuniform scale before skin`)
   // Validate every planned attachment before changing the source scene or replacing geometry.
   for (const child of root.parent ? attachments : [root, ...attachments]) attachable(child, worldToModel)

@@ -19,7 +19,7 @@ export interface Solid {
  */
 export function solid(positions: Float32Array, indices: Uint32Array): Solid {
   const size = new Box3().setFromBufferAttribute(new BufferAttribute(positions, 3)).getSize(new Vector3())
-  const vertex = weld(positions, Math.max(size.x, size.y, size.z, 0) * WELD_TOLERANCE)
+  const vertex = weld(positions, Math.max(size.x, size.y, size.z) * WELD_TOLERANCE)
   const count = vertex.length
   const edges = new Map<number, number>()
   let sixfold = 0

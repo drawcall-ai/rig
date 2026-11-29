@@ -3,7 +3,7 @@
  * all six axis directions. Grid order is x-major: index = x * dimY * dimZ + y * dimZ + z.
  */
 
-import { Box3, BufferAttribute, Triangle } from 'three'
+import { Box3, BufferAttribute, Triangle, Vector3 } from 'three'
 
 export interface VoxelVolume {
   /** Bounding box min corner in world space */
@@ -21,7 +21,7 @@ export interface VoxelVolume {
 /** `resolution` cells along the longest axis. */
 export function computeVoxelVolume(positions: Float32Array, indices: Uint32Array, resolution: number): VoxelVolume {
   const bounds = new Box3().setFromBufferAttribute(new BufferAttribute(positions, 3))
-  const size = [bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z]
+  const size = bounds.getSize(new Vector3()).toArray()
   const cellSize = Math.max(...size) / resolution
   if (!(cellSize > 0)) throw new Error('cannot voxelize: mesh has no extent')
   // At least one cell per axis so flat meshes (a plane) still voxelize
