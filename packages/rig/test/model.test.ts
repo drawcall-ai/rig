@@ -60,6 +60,16 @@ try {
   await assert.rejects(models.loadAsync('missing.glb'), /ENOENT/)
   assert.equal(errors, 1)
 
+  // As in three's loaders, the caller's callback precedes the manager's onLoad, on success and on failure.
+  for (const [file, settled] of [['model.gltf', 'onLoad'], ['missing.glb', 'onError']]) {
+    const order: string[] = []
+    const ordered = new LoadingManager(() => order.push('manager'))
+    await new Promise<void>((resolve) => new ModelLoader(ordered).setPath(`${pathToFileURL(directory).href}/`)
+      .load(file, () => { order.push('onLoad'); resolve() }, undefined, () => { order.push('onError'); resolve() }))
+    await new Promise((resolve) => setTimeout(resolve))
+    assert.deepEqual(order, [settled, 'manager'], `${file}: ${order}`)
+  }
+
   const originalFetch = globalThis.fetch
   const credentials: (RequestCredentials | undefined)[] = []
   globalThis.fetch = async (input, options) => {
@@ -76,6 +86,8 @@ try {
   }
 
   const originalModel = await readFile(join(directory, 'model.gltf'), 'utf8')
+  await writeFile(join(directory, 'numeric-uri.gltf'), originalModel.replace('"mesh.bin"', '5'))
+  await assert.rejects(models.loadAsync('numeric-uri.gltf'), /buffers\[0\]\.uri must be a string/)
   await writeFile(join(directory, 'missing-texture.gltf'), originalModel.replace('texture.png', 'missing.png'))
   await assert.rejects(models.loadAsync('missing-texture.gltf'), /source textures failed/)
   await writeFile(join(directory, 'corrupt.png'), 'not an image')
