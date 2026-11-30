@@ -1,5 +1,5 @@
 import type { GLTFLoaderPlugin, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
-import { Resources } from '../resources.js'
+import { collect, dispose } from '../resources.js'
 
 /** GLTFLoader treats failed images as optional; a rig must preserve its source appearance. */
 export function requireTextures(parser: GLTFParser): GLTFLoaderPlugin {
@@ -14,9 +14,10 @@ export function requireTextures(parser: GLTFParser): GLTFLoaderPlugin {
     name: 'rig_require_textures',
     async afterRoot(result) {
       if (!failures.length) return
-      const resources = new Resources()
-      result.scenes.forEach((scene) => resources.collect(scene))
-      resources.fail(new AggregateError(failures, 'ModelLoader: source textures failed to load'))
+      const owned = new Set<{ dispose(): void }>()
+      for (const scene of result.scenes) collect(scene, owned)
+      dispose(owned)
+      throw new AggregateError(failures, 'ModelLoader: source textures failed to load')
     },
   }
 }

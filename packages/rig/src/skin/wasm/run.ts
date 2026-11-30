@@ -41,7 +41,7 @@ export async function run(task: Task): Promise<number> {
       ...task.dimensions, task.inside, task.indices, task.map,
       src.bones, src.weights, src.count, dst.bones, dst.weights, dst.count, begin, end,
     )
-    if (typeof change !== 'number' || !Number.isFinite(change)) throw new Error('Rig WASM produced an invalid change')
+    if (typeof change !== 'number') throw new Error('Invalid rig WASM kernel')
     if (task.workers === 1) {
       if (change < 0.001 && iter > 10) break
       continue

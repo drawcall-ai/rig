@@ -1,18 +1,8 @@
 /**
- * Skin-weight solver: per-bone geodesic BFS over inside voxels ->
- * orientation-penalized closest-bone assignment -> sparse top-4 weight blur
- * with early convergence exit -> per-vertex top-4 weights.
- *
- * Semantics mirror the vendored CPU reference (test/reference/, which mirrors
- * the original @drawcall/rigged library), with changes to keep memory flat:
- * - Per-bone distance fields fold into one running best-dist/best-bone pair
- *   right after each bone's BFS (same strict-< compare in the same bone
- *   order), so memory is flat in the bone count.
- * - Distance/queued/blur state is stored per inside voxel, not per grid cell.
- * - Weights stay in the sparse top-4 representation end to end; the
- *   reference's dense round-trip and its post-blur normalization are
- *   redundant under the final per-vertex top-4 normalization, apart from
- *   Float32 rounding. Parity tests compare per-bone weights with a tolerance.
+ * Skin weights from a voxel volume: a geodesic BFS from each bone line, an orientation-penalized closest bone per
+ * inside voxel, a sparse top-4 blur that stops once the weights converge, then each vertex takes its nearest inside
+ * cell's top-4 weights. Each bone's distance field folds into a running best right after its BFS, so memory stays flat
+ * in the bone count; ties go to the earlier bone line.
  */
 
 import { blur } from './blur.js'
@@ -27,374 +17,187 @@ export interface BoneLine {
   boneIndex: number
 }
 
-export interface SolveInput {
-  /** World-space xyz per vertex, in the same space as the volume. */
-  positions: Float32Array
-  volume: Pick<VoxelVolume, 'min' | 'cellSize' | 'dimensions' | 'isInsideFlat' | 'insideIndices'>
-  boneLines: BoneLine[]
-  /** Blur pass cap; passes stop early once the weights converge. */
-  blurIterations: number
-  orientationWeight: number
-}
-
-export interface SolveResult {
-  /** 4 bone indices per vertex */
-  skinIndices: Uint16Array<ArrayBuffer>
-  /**
-   * 4 bone weights per vertex, normalized to sum 1. All four are 0 for a
-   * vertex no bone reached (e.g. a shell disconnected from every bone line).
-   */
-  skinWeights: Float32Array<ArrayBuffer>
-}
-
-/** Bone indices are stored as bytes in the sparse weight representation. */
-export const MAX_BONES_PER_SOLVE = 256
-
-const EPSILON = 1e-6
-const SQRT2 = Math.SQRT2
-const SQRT3 = Math.sqrt(3)
-const MAX_INFLUENCES = 4
-const NEAREST_CELL_MAX_RADIUS = 10
-
-/** Buffers of the sparse top-4 weights: per inside voxel, up to 4 bones and weights. */
+/** Per inside voxel, up to 4 bones and their weights. */
 export interface WeightBuffers {
   bones: Uint8Array
   weights: Float32Array
   count: Uint8Array
 }
 
-/** The voxel grid as the blur pass reads it. */
-export interface BlurGrid {
-  dimensions: readonly [number, number, number]
-  isInsideFlat: Uint8Array
-  insideIndices: Uint32Array
-  flatToLocal: Uint32Array
-}
-
+/** The voxel grid as the blur reads it, and the hard assignment it starts from. */
 export interface PreparedSolve {
-  grid: BlurGrid
-  /** Hard assignment before diffusion. */
+  grid: Pick<VoxelVolume, 'dimensions' | 'isInsideFlat' | 'insideIndices'> & { flatToLocal: Uint32Array }
   initial: WeightBuffers
 }
 
-export async function solveSkinWeights(input: SolveInput): Promise<SolveResult> {
-  const prepared = prepareSolve(input)
-  return finishSolve(input, prepared, await blur(prepared, input.blurIterations))
+/** Bone indices are stored as bytes in the sparse weights. */
+export const MAX_BONES = 256
+
+const EPSILON = 1e-6
+/** Penalty for voxels off the ends of a bone rather than beside it. */
+const ORIENTATION_WEIGHT = 2
+/** The 26 neighbors of a cell as [dx, dy, dz] offsets, and the step cost to each by how many axes it moves along. */
+const OFFSETS = new Int32Array(78)
+const STEPS = new Float64Array(26)
+for (let i = 0, k = 0; i < 27; i++) {
+  const [dx, dy, dz] = [Math.floor(i / 9) - 1, (Math.floor(i / 3) % 3) - 1, (i % 3) - 1]
+  if (i === 13) continue
+  OFFSETS.set([dx, dy, dz], k * 3)
+  STEPS[k++] = [0, 1, Math.SQRT2, Math.sqrt(3)][Math.abs(dx) + Math.abs(dy) + Math.abs(dz)]
 }
 
 /**
- * Geodesic BFS per bone -> orientation-penalized closest bone per inside voxel,
- * as the blur's starting point.
+ * Four bone indices and weights per vertex, the weights summing to 1, or all 0 for a vertex no bone reached (such as
+ * a shell disconnected from every bone line). `blurIterations` caps the blur passes.
  */
-function prepareSolve(input: SolveInput): PreparedSolve {
-  const { volume, boneLines } = input
-  for (const bone of boneLines) {
-    if (!Number.isInteger(bone.boneIndex) || bone.boneIndex < 0 || bone.boneIndex >= MAX_BONES_PER_SOLVE) {
-      throw new Error(`boneIndex ${bone.boneIndex} outside [0, ${MAX_BONES_PER_SOLVE})`)
-    }
-  }
-  const [dimX, dimY, dimZ] = volume.dimensions
-  const dimYZ = dimY * dimZ
-  const { isInsideFlat, insideIndices } = volume
+export async function solve(positions: Float32Array, volume: VoxelVolume, lines: BoneLine[], blurIterations = 100) {
+  const prepared = assign(volume, lines)
+  return sample(positions, volume, prepared.grid.flatToLocal, await blur(prepared, blurIterations))
+}
+
+function assign(volume: VoxelVolume, lines: BoneLine[]): PreparedSolve {
+  const { isInsideFlat, insideIndices, cellSize, dimensions } = volume
+  const [dimX, dimY, dimZ] = dimensions
   const [minX, minY, minZ] = volume.min
-  const cellSize = volume.cellSize
-  const numInside = insideIndices.length
-
-  // grid index -> local (inside-voxel) index
+  const dimYZ = dimY * dimZ
+  const count = insideIndices.length
   const flatToLocal = new Uint32Array(dimX * dimYZ)
-  for (let i = 0; i < numInside; i++) flatToLocal[insideIndices[i]] = i
+  for (let i = 0; i < count; i++) flatToLocal[insideIndices[i]] = i
 
-  const dist = new Float32Array(numInside)
-  const queued = new Uint8Array(numInside)
-  const queue = new Uint32Array(numInside)
-  const bestDist = new Float64Array(numInside).fill(Infinity)
-  const bestBone = new Int16Array(numInside).fill(-1)
+  const dist = new Float32Array(count)
+  const queued = new Uint8Array(count)
+  const queue = new Uint32Array(count)
+  const bestDist = new Float64Array(count).fill(Infinity)
+  const bestBone = new Int16Array(count).fill(-1)
 
-  for (const bone of boneLines) {
-    // Geodesic BFS from the cells on the bone line: FIFO queue, each inside
-    // voxel enqueued at most once, step costs 1/sqrt2/sqrt3 by manhattan
-    // distance (the reference's computeDistanceField).
+  for (const { start: [sx, sy, sz], end, boneIndex } of lines) {
     dist.fill(Infinity)
     queued.fill(0)
     let tail = 0
-
-    const seedCell = (px: number, py: number, pz: number): void => {
+    const seed = (px: number, py: number, pz: number): void => {
       const x = Math.floor((px - minX) / cellSize)
       const y = Math.floor((py - minY) / cellSize)
       const z = Math.floor((pz - minZ) / cellSize)
       if (x < 0 || x >= dimX || y < 0 || y >= dimY || z < 0 || z >= dimZ) return
       const idx = x * dimYZ + y * dimZ + z
-      if (!isInsideFlat[idx]) return
-      const local = flatToLocal[idx]
-      if (dist[local] === 0) return
-      dist[local] = 0
-      queued[local] = 1
+      if (!isInsideFlat[idx] || dist[flatToLocal[idx]] === 0) return
+      dist[flatToLocal[idx]] = 0
+      queued[flatToLocal[idx]] = 1
       queue[tail++] = idx
     }
-
-    // Seed every cell touched when stepping along the line at half-cell
-    // intervals (the reference's getCellsOnLine).
-    const [sx, sy, sz] = bone.start
-    let dirX = bone.end[0] - sx
-    let dirY = bone.end[1] - sy
-    let dirZ = bone.end[2] - sz
-    const len = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ)
-    if (len < EPSILON) {
-      seedCell(sx, sy, sz)
-    } else {
-      dirX /= len
-      dirY /= len
-      dirZ /= len
-      const step = cellSize * 0.5
-      for (let t = 0; t <= len; t += step) {
-        const tc = Math.min(t, len)
-        seedCell(sx + dirX * tc, sy + dirY * tc, sz + dirZ * tc)
-      }
-    }
-
-    let head = 0
-    while (head < tail) {
-      const idx = queue[head++]
-      const cx = (idx / dimYZ) | 0
-      const rem = idx - cx * dimYZ
-      const cy = (rem / dimZ) | 0
-      const cz = rem - cy * dimZ
-      const currentDist = dist[flatToLocal[idx]]
-
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = cx + dx
-        if (nx < 0 || nx >= dimX) continue
-        for (let dy = -1; dy <= 1; dy++) {
-          const ny = cy + dy
-          if (ny < 0 || ny >= dimY) continue
-          for (let dz = -1; dz <= 1; dz++) {
-            if (dx === 0 && dy === 0 && dz === 0) continue
-            const nz = cz + dz
-            if (nz < 0 || nz >= dimZ) continue
-
-            const nidx = nx * dimYZ + ny * dimZ + nz
-            if (!isInsideFlat[nidx]) continue
-
-            const manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz)
-            const stepDist = manhattan === 1 ? 1 : manhattan === 2 ? SQRT2 : SQRT3
-            const newDist = currentDist + stepDist
-
-            const nLocal = flatToLocal[nidx]
-            if (newDist < dist[nLocal]) {
-              dist[nLocal] = newDist
-              if (!queued[nLocal]) {
-                queued[nLocal] = 1
-                queue[tail++] = nidx
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Fold this bone's distance field into the running best (the reference's
-    // assignClosestBones). Bones fold in array order with a strict < compare,
-    // so ties resolve to the earlier bone exactly like the reference's inner
-    // loop over bones.
-    const lineX = bone.end[0] - sx
-    const lineY = bone.end[1] - sy
-    const lineZ = bone.end[2] - sz
+    const lineX = end[0] - sx, lineY = end[1] - sy, lineZ = end[2] - sz
     const len2 = lineX * lineX + lineY * lineY + lineZ * lineZ
-    const invLineLen = len > EPSILON ? 1 / len : 0
-    const bDirX = lineX * invLineLen
-    const bDirY = lineY * invLineLen
-    const bDirZ = lineZ * invLineLen
+    const len = Math.sqrt(len2)
+    // Seed every cell the line passes, sampled at half-cell steps
+    const [ux, uy, uz] = len < EPSILON ? [0, 0, 0] : [lineX / len, lineY / len, lineZ / len]
+    for (let t = 0; t <= len; t += cellSize * 0.5) seed(sx + ux * t, sy + uy * t, sz + uz * t)
 
-    for (let local = 0; local < numInside; local++) {
+    // FIFO over inside voxels, each enqueued once
+    for (let head = 0; head < tail; head++) {
+      const idx = queue[head]
+      const cx = (idx / dimYZ) | 0
+      const cy = ((idx - cx * dimYZ) / dimZ) | 0
+      const cz = idx - cx * dimYZ - cy * dimZ
+      const current = dist[flatToLocal[idx]]
+      for (let k = 0; k < 26; k++) {
+        const nx = cx + OFFSETS[k * 3], ny = cy + OFFSETS[k * 3 + 1], nz = cz + OFFSETS[k * 3 + 2], step = STEPS[k]
+        if (nx < 0 || nx >= dimX || ny < 0 || ny >= dimY || nz < 0 || nz >= dimZ) continue
+        const next = nx * dimYZ + ny * dimZ + nz
+        if (!isInsideFlat[next]) continue
+        const local = flatToLocal[next]
+        if (!(current + step < dist[local])) continue
+        dist[local] = current + step
+        if (queued[local]) continue
+        queued[local] = 1
+        queue[tail++] = next
+      }
+    }
+
+    // Fold into the running best, penalizing voxels that lie along the line's direction rather than beside it
+    const inverse = len > EPSILON ? 1 / len : 0
+    const dirX = lineX * inverse, dirY = lineY * inverse, dirZ = lineZ * inverse
+    for (let local = 0; local < count; local++) {
       const d = dist[local]
       if (d === Infinity) continue
-
-      let adjustedDist = d
+      let adjusted = d
       if (d > EPSILON) {
         const idx = insideIndices[local]
         const x = (idx / dimYZ) | 0
-        const rem = idx - x * dimYZ
-        const y = (rem / dimZ) | 0
+        const y = ((idx - x * dimYZ) / dimZ) | 0
         const voxelX = minX + (x + 0.5) * cellSize
         const voxelY = minY + (y + 0.5) * cellSize
-        const voxelZ = minZ + (rem - y * dimZ + 0.5) * cellSize
-
-        const t =
-          len2 < EPSILON * EPSILON
-            ? 0
-            : Math.max(
-                0,
-                Math.min(1, ((voxelX - sx) * lineX + (voxelY - sy) * lineY + (voxelZ - sz) * lineZ) / len2),
-              )
-
-        const toVoxelX = voxelX - (sx + lineX * t)
-        const toVoxelY = voxelY - (sy + lineY * t)
-        const toVoxelZ = voxelZ - (sz + lineZ * t)
-        const toVoxelLen = Math.sqrt(toVoxelX * toVoxelX + toVoxelY * toVoxelY + toVoxelZ * toVoxelZ)
-
-        if (toVoxelLen > EPSILON) {
-          const invLen = 1 / toVoxelLen
-          const parallelness = Math.abs(
-            bDirX * toVoxelX * invLen + bDirY * toVoxelY * invLen + bDirZ * toVoxelZ * invLen,
-          )
-          adjustedDist = d * (1 + parallelness * input.orientationWeight)
+        const voxelZ = minZ + (idx - x * dimYZ - y * dimZ + 0.5) * cellSize
+        const t = len2 < EPSILON * EPSILON ? 0
+          : Math.max(0, Math.min(1, ((voxelX - sx) * lineX + (voxelY - sy) * lineY + (voxelZ - sz) * lineZ) / len2))
+        const toX = voxelX - (sx + lineX * t), toY = voxelY - (sy + lineY * t), toZ = voxelZ - (sz + lineZ * t)
+        const toLen = Math.sqrt(toX * toX + toY * toY + toZ * toZ)
+        if (toLen > EPSILON) {
+          const invLen = 1 / toLen
+          adjusted = d * (1 + Math.abs(dirX * toX * invLen + dirY * toY * invLen + dirZ * toZ * invLen) * ORIENTATION_WEIGHT)
         }
       }
-
-      if (adjustedDist < bestDist[local]) {
-        bestDist[local] = adjustedDist
-        bestBone[local] = bone.boneIndex
+      if (adjusted < bestDist[local]) {
+        bestDist[local] = adjusted
+        bestBone[local] = boneIndex
       }
     }
   }
 
-  const initial: WeightBuffers = {
-    bones: new Uint8Array(numInside * MAX_INFLUENCES),
-    weights: new Float32Array(numInside * MAX_INFLUENCES),
-    count: new Uint8Array(numInside),
+  const initial: WeightBuffers = { bones: new Uint8Array(count * 4), weights: new Float32Array(count * 4), count: new Uint8Array(count) }
+  for (let local = 0; local < count; local++) {
+    if (bestBone[local] < 0) continue
+    initial.bones[local * 4] = bestBone[local]
+    initial.weights[local * 4] = 1
+    initial.count[local] = 1
   }
-  // Sparse top-4 weights, initialized from the hard assignment
-  for (let local = 0; local < numInside; local++) {
-    if (bestBone[local] >= 0) {
-      initial.bones[local * MAX_INFLUENCES] = bestBone[local]
-      initial.weights[local * MAX_INFLUENCES] = 1
-      initial.count[local] = 1
-    }
-  }
-  return {
-    grid: { dimensions: volume.dimensions, isInsideFlat, insideIndices, flatToLocal },
-    initial,
-  }
+  return { grid: { dimensions, isInsideFlat, insideIndices, flatToLocal }, initial }
 }
 
-/** Per-vertex top-4 weights from the final blur buffers. */
-function finishSolve(input: SolveInput, prepared: PreparedSolve, final: WeightBuffers): SolveResult {
-  const { positions, volume } = input
-  const [dimX, dimY, dimZ] = volume.dimensions
-  const dimYZ = dimY * dimZ
-  const { isInsideFlat } = volume
-  const [minX, minY, minZ] = volume.min
-  const cellSize = volume.cellSize
-  const numVertices = positions.length / 3
-  const { flatToLocal } = prepared.grid
-  const finalBones = final.bones
-  const finalWeights = final.weights
-  const finalCount = final.count
-
-  // Per-vertex weights (the reference's computeSkinWeights): nearest inside
-  // cell, that cell's top-4 bones normalized to sum 1. Unlike the reference's
-  // bone-0 fallback, unreached vertices keep all-zero weights for the caller.
-  // Sparse entries are visited in ascending bone order so equal weights keep
-  // the reference's lower-bone-index-first slot order.
-  const skinIndices = new Uint16Array(numVertices * 4)
-  const skinWeights = new Float32Array(numVertices * 4)
-  const invCellSize = 1 / cellSize
-  const entryBones = new Int32Array(MAX_INFLUENCES)
-  const entryWeights = new Float32Array(MAX_INFLUENCES)
-  const topBones = new Uint16Array(MAX_INFLUENCES)
-  const topWeights = new Float32Array(MAX_INFLUENCES)
-
-  for (let v = 0; v < numVertices; v++) {
-    const cellIdx = findNearestInsideCell(
-      positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2],
-      minX, minY, minZ, invCellSize, dimX, dimY, dimZ, dimYZ, isInsideFlat,
-    )
-    const baseIdx = v * 4
-
-    if (cellIdx < 0) continue
-
-    const local = flatToLocal[cellIdx]
-    const sBase = local * MAX_INFLUENCES
-    const cnt = finalCount[local]
-    for (let i = 0; i < cnt; i++) {
-      entryBones[i] = finalBones[sBase + i]
-      entryWeights[i] = finalWeights[sBase + i]
+/** Each vertex's nearest inside cell's weights, strongest first, equal weights in ascending bone order. */
+function sample(positions: Float32Array, volume: VoxelVolume, flatToLocal: Uint32Array, final: WeightBuffers) {
+  const vertices = positions.length / 3
+  const skinIndices = new Uint16Array(vertices * 4)
+  const skinWeights = new Float32Array(vertices * 4)
+  for (let v = 0; v < vertices; v++) {
+    const cell = nearestInside(volume, positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2])
+    if (cell < 0) continue
+    const local = flatToLocal[cell]
+    const entries: [number, number][] = []
+    for (let i = local * 4; i < local * 4 + final.count[local]; i++) {
+      if (final.weights[i] > 0) entries.push([final.bones[i], final.weights[i]])
     }
-    // Ascending bone order = the reference's dense iteration order
-    for (let i = 1; i < cnt; i++) {
-      const b = entryBones[i]
-      const w = entryWeights[i]
-      let j = i - 1
-      while (j >= 0 && entryBones[j] > b) {
-        entryBones[j + 1] = entryBones[j]
-        entryWeights[j + 1] = entryWeights[j]
-        j--
-      }
-      entryBones[j + 1] = b
-      entryWeights[j + 1] = w
-    }
-
-    topBones.fill(0)
-    topWeights.fill(0)
-    for (let i = 0; i < cnt; i++) {
-      const w = entryWeights[i]
-      if (w <= 0) continue
-      for (let j = 0; j < 4; j++) {
-        if (w > topWeights[j]) {
-          for (let k = 3; k > j; k--) {
-            topWeights[k] = topWeights[k - 1]
-            topBones[k] = topBones[k - 1]
-          }
-          topWeights[j] = w
-          topBones[j] = entryBones[i]
-          break
-        }
-      }
-    }
-
-    const totalWeight = topWeights[0] + topWeights[1] + topWeights[2] + topWeights[3]
-    if (totalWeight > 0) {
-      const inv = 1 / totalWeight
-      for (let j = 0; j < 4; j++) {
-        skinIndices[baseIdx + j] = topBones[j]
-        skinWeights[baseIdx + j] = topWeights[j] * inv
-      }
-    }
+    entries.sort(([boneA, weightA], [boneB, weightB]) => weightB - weightA || boneA - boneB)
+    const inverse = 1 / entries.reduce((sum, [, weight]) => sum + weight, 0)
+    entries.forEach(([bone, weight], slot) => {
+      skinIndices[v * 4 + slot] = bone
+      skinWeights[v * 4 + slot] = weight * inverse
+    })
   }
-
   return { skinIndices, skinWeights }
 }
 
-/** Direct cell lookup, then an expanding boundary-shell search up to radius 10. */
-function findNearestInsideCell(
-  worldX: number, worldY: number, worldZ: number,
-  minX: number, minY: number, minZ: number, invCellSize: number,
-  dimX: number, dimY: number, dimZ: number, dimYZ: number,
-  isInsideFlat: Uint8Array,
-): number {
-  const directX = Math.floor((worldX - minX) * invCellSize)
-  const directY = Math.floor((worldY - minY) * invCellSize)
-  const directZ = Math.floor((worldZ - minZ) * invCellSize)
-
-  if (
-    directX >= 0 && directX < dimX &&
-    directY >= 0 && directY < dimY &&
-    directZ >= 0 && directZ < dimZ
-  ) {
-    const directIdx = directX * dimYZ + directY * dimZ + directZ
-    if (isInsideFlat[directIdx]) return directIdx
-  }
-
-  const startX = Math.max(0, Math.min(dimX - 1, directX))
-  const startY = Math.max(0, Math.min(dimY - 1, directY))
-  const startZ = Math.max(0, Math.min(dimZ - 1, directZ))
-
-  for (let radius = 1; radius <= NEAREST_CELL_MAX_RADIUS; radius++) {
-    for (let x = Math.max(0, startX - radius); x <= Math.min(dimX - 1, startX + radius); x++) {
-      for (let y = Math.max(0, startY - radius); y <= Math.min(dimY - 1, startY + radius); y++) {
-        for (let z = Math.max(0, startZ - radius); z <= Math.min(dimZ - 1, startZ + radius); z++) {
-          const onBoundary =
-            Math.abs(x - startX) === radius ||
-            Math.abs(y - startY) === radius ||
-            Math.abs(z - startZ) === radius
-          if (!onBoundary) continue
-
-          const idx = x * dimYZ + y * dimZ + z
-          if (isInsideFlat[idx]) return idx
+/**
+ * The point's cell when it is inside, else the first inside cell on cube shells of growing radius (up to 10) around
+ * its cell clamped to the grid, or -1.
+ */
+function nearestInside({ min, cellSize, dimensions: [dimX, dimY, dimZ], isInsideFlat }: VoxelVolume, px: number, py: number, pz: number): number {
+  const inverse = 1 / cellSize
+  const x = Math.floor((px - min[0]) * inverse)
+  const y = Math.floor((py - min[1]) * inverse)
+  const z = Math.floor((pz - min[2]) * inverse)
+  const index = (x: number, y: number, z: number) => x * dimY * dimZ + y * dimZ + z
+  if (x >= 0 && x < dimX && y >= 0 && y < dimY && z >= 0 && z < dimZ && isInsideFlat[index(x, y, z)]) return index(x, y, z)
+  const cx = Math.max(0, Math.min(dimX - 1, x))
+  const cy = Math.max(0, Math.min(dimY - 1, y))
+  const cz = Math.max(0, Math.min(dimZ - 1, z))
+  for (let r = 1; r <= 10; r++) {
+    for (let x = Math.max(0, cx - r); x <= Math.min(dimX - 1, cx + r); x++) {
+      for (let y = Math.max(0, cy - r); y <= Math.min(dimY - 1, cy + r); y++) {
+        for (let z = Math.max(0, cz - r); z <= Math.min(dimZ - 1, cz + r); z++) {
+          if (Math.max(Math.abs(x - cx), Math.abs(y - cy), Math.abs(z - cz)) === r && isInsideFlat[index(x, y, z)]) return index(x, y, z)
         }
       }
     }
   }
-
   return -1
 }

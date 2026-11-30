@@ -18,18 +18,11 @@ export class ModelLoader extends BaseLoader {
     // As GLTFLoader does: the manager modifies the requested URL, while resources resolve against the unmodified one.
     const location = this.manager.resolveURL(this.path + url)
     const base = this.resourcePath || (this.path ? LoaderUtils.resolveURL(LoaderUtils.extractUrlBase(url), this.path) : LoaderUtils.extractUrlBase(url))
-    this.manager.itemStart(location)
-    read(location, this.requestHeader, this.withCredentials)
-      .then((data) => {
-        onProgress?.(new ReadProgress(data.byteLength))
-        return this.parseAsync(data, base)
-      })
-      .then(onLoad, (error: unknown) => {
-        this.manager.itemError(location)
-        if (onError) onError(error)
-        else console.error(error)
-      })
-      .finally(() => this.manager.itemEnd(location))
+    void track(this.manager, location, async () => {
+      const data = await read(location, this.requestHeader, this.withCredentials)
+      onProgress?.(new ReadProgress(data.byteLength))
+      return this.parseAsync(data, base)
+    }, onLoad, onError ?? console.error)
   }
 }
 
@@ -54,25 +47,21 @@ async function read(location: string, headers: Record<string, string>, credentia
   return response.arrayBuffer()
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('ModelLoader: invalid glTF resource definition')
-  return Object.fromEntries(Object.entries(value))
-}
-
-function resource(parser: GLTFParser, kind: string, index: number): Record<string, unknown> {
-  const json: unknown = parser.json
-  const list = record(json)[kind]
-  if (!Array.isArray(list)) throw new Error(`ModelLoader: missing glTF ${kind}`)
-  return record(list[index])
+/** A buffer or image of the glTF JSON, the fields that locate its data checked, since the file is external input. */
+function definition(parser: GLTFParser, kind: 'buffers' | 'images', index: number) {
+  const fields = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? { ...value } : {})
+  const list = fields(parser.json)[kind]
+  const { uri, bufferView, mimeType } = fields(Array.isArray(list) ? list[index] : undefined)
+  if (uri !== undefined && typeof uri !== 'string') throw new Error(`ModelLoader: ${kind}[${index}].uri must be a string`)
+  if (bufferView !== undefined && typeof bufferView !== 'number') throw new Error(`ModelLoader: ${kind}[${index}].bufferView must be a number`)
+  return { uri, bufferView, mimeType: typeof mimeType === 'string' ? mimeType : undefined }
 }
 
 function resources(parser: GLTFParser, credentials: boolean): { name: string } {
   const original = parser.loadBuffer.bind(parser)
   parser.loadBuffer = (index) => {
-    const uri = resource(parser, 'buffers', index).uri
-    if (uri === undefined) return original(index)
-    if (typeof uri !== 'string') throw new Error('ModelLoader: buffer uri must be a string')
-    return readResource(parser, uri, credentials)
+    const { uri } = definition(parser, 'buffers', index)
+    return uri === undefined ? original(index) : readResource(parser, uri, credentials)
   }
   const cache = new Map<number, Promise<DataTexture>>()
   parser.loadImageSource = (index) => {
@@ -86,34 +75,39 @@ function resources(parser: GLTFParser, credentials: boolean): { name: string } {
   return { name: 'rig_node_resources' }
 }
 
-async function readResource(parser: GLTFParser, uri: string, credentials: boolean): Promise<ArrayBuffer> {
+function readResource(parser: GLTFParser, uri: string, credentials: boolean): Promise<ArrayBuffer> {
   const manager: LoadingManager = parser.options.manager
   const location = manager.resolveURL(LoaderUtils.resolveURL(uri, parser.options.path))
+  return new Promise((resolve, reject) => void track(manager, location, () => read(location, parser.options.requestHeader, credentials), resolve, reject))
+}
+
+/**
+ * Reports the work on `location` to the loading manager as three's loaders do: the callbacks run before itemEnd, so
+ * they precede the manager's onLoad.
+ */
+async function track<T>(manager: LoadingManager, location: string, work: () => Promise<T>, onLoad: (result: T) => void, onError: (error: unknown) => void): Promise<void> {
   manager.itemStart(location)
   try {
-    return await read(location, parser.options.requestHeader, credentials)
-  } catch (error) {
-    manager.itemError(location)
-    throw error
+    await work().then(onLoad, (error: unknown) => {
+      manager.itemError(location)
+      onError(error)
+    })
   } finally {
     manager.itemEnd(location)
   }
 }
 
 async function image(parser: GLTFParser, index: number, credentials: boolean): Promise<DataTexture> {
-  const source = resource(parser, 'images', index)
-  let data: ArrayBuffer
-  if (typeof source.bufferView === 'number') {
-    const dependency: unknown = await parser.getDependency('bufferView', source.bufferView)
-    if (!(dependency instanceof ArrayBuffer)) throw new Error(`ModelLoader: image ${index} bufferView is not binary data`)
-    data = dependency
-  } else if (typeof source.uri === 'string') data = await readResource(parser, source.uri, credentials)
-  else throw new Error(`ModelLoader: image ${index} has neither a uri nor a bufferView`)
+  const source = definition(parser, 'images', index)
+  let data: unknown
+  if (source.bufferView !== undefined) data = await parser.getDependency('bufferView', source.bufferView)
+  else if (source.uri !== undefined) data = await readResource(parser, source.uri, credentials)
+  if (!(data instanceof ArrayBuffer)) throw new Error(`ModelLoader: image ${index} has neither a uri nor a binary bufferView`)
   const decoded = await loadImage(Buffer.from(data))
   const context = createCanvas(decoded.width, decoded.height).getContext('2d')
   context.drawImage(decoded, 0, 0)
   const texture = new DataTexture(context.getImageData(0, 0, decoded.width, decoded.height).data, decoded.width, decoded.height)
-  if (typeof source.mimeType === 'string') texture.userData.mimeType = source.mimeType
+  texture.userData.mimeType = source.mimeType
   texture.needsUpdate = true
   return texture
 }

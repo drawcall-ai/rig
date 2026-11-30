@@ -79,6 +79,10 @@ try {
   request.resolution = 0
   await loading.then((result) => result.dispose())
   assert.equal(jobs, 3, 'the request is read when the load starts')
+  let created = false
+  const create = () => { created = true; return new Group() }
+  await assert.rejects(new CachedRigLoader().loadAsync({ object: create, skeleton, resolution: 0.5 }), /resolution must be a positive integer/)
+  assert.ok(!created, 'a bad resolution fails before the model is created')
 
   const changed = Uint8Array.from(data)
   const offset = data.indexOf('"copyright"')

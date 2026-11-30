@@ -6,9 +6,9 @@ import { AXES } from './section.js'
 import { gather } from './soup.js'
 import { cellAt, checkResolution, computeVoxelVolume, isInside } from './voxelize.js'
 
-/** A point of an orthographic view's grid, by the two axes it labels: { x, z } for ±y, { z, y } for ±x, { x, y } for ±z. */
 export type AxisCamera = '+x' | '-x' | '+y' | '-y' | '+z' | '-z'
 
+/** A point of an orthographic view's grid, by the two axes it labels: { x, z } for ±y, { z, y } for ±x, { x, y } for ±z. */
 export type Point = { x: number; z: number } | { x: number; y: number } | { y: number; z: number }
 
 /** One stretch of solid along the line of sight, world space. */
@@ -27,13 +27,12 @@ export interface Span {
  * The solid under each point of an orthographic view, e.g. pick(scene, { camera: '+y' }, [{ x: 0.3, z: -0.1 }]):
  * one list per point, in order, of every span the line through that point along the camera's axis crosses,
  * nearest the camera first. All points share one voxelization, so a sweep of thousands costs about one call.
- * Measures the scene in its current pose, as section() and skin() do; the view takes only `camera`. Spans are
- * measured in whole voxels; resolution = voxels along the longest axis (default 128), as in section() and skin().
+ * Measures the scene in its current pose, as section() and skin() do. Spans are measured in whole voxels;
+ * resolution = voxels along the longest axis (default 128).
  */
 export function pick(object: THREE.Object3D, view: { camera: AxisCamera }, points: Point[], resolution = 128): Span[][] {
-  const extra = Object.keys(view).filter((key) => key !== 'camera')
-  if (extra.length) throw new Error(`pick: the view takes only camera, got ${extra.join(', ')}`)
-  const { camera } = view
+  const { camera, ...extra } = view
+  if (Object.keys(extra).length) throw new Error(`pick: the view takes only camera, got ${Object.keys(extra).join(', ')}`)
   if (!['+x', '-x', '+y', '-y', '+z', '-z'].includes(camera)) throw new Error(`pick: unknown camera ${JSON.stringify(camera)}; use one of +x, -x, +y, -y, +z, -z`)
   const along = 'xyz'.indexOf(camera[1])
   const [u, v] = [0, 1, 2].filter((a) => a !== along)
@@ -42,28 +41,25 @@ export function pick(object: THREE.Object3D, view: { camera: AxisCamera }, point
     throw new Error(`pick takes a non-empty list of points, e.g. pick(scene, { camera: '${camera}' }, [${example}]); got ${JSON.stringify(points)}`)
   }
   const grid = points.map((point: unknown, i): [number, number] => {
-    if (typeof point === 'object' && point !== null) {
-      const given: Record<string, unknown> = { ...point }
-      const [pu, pv] = [given[AXES[u]], given[AXES[v]]]
-      if (Object.keys(given).length === 2 && typeof pu === 'number' && typeof pv === 'number' && Number.isFinite(pu) && Number.isFinite(pv)) return [pu, pv]
-    }
+    const given: Record<string, unknown> = typeof point === 'object' && point !== null ? { ...point } : {}
+    const [pu, pv] = [given[AXES[u]], given[AXES[v]]]
+    if (Object.keys(given).length === 2 && typeof pu === 'number' && typeof pv === 'number' && Number.isFinite(pu) && Number.isFinite(pv)) return [pu, pv]
     throw new Error(`pick: point ${i}: camera ${camera} looks along ${AXES[along]}; give ${AXES[u]} and ${AXES[v]}, e.g. ${example}; got ${JSON.stringify(point)}`)
   })
   checkResolution(resolution, `pick(scene, { camera: '${camera}' }, [${example}], 256)`)
   const soup = gather(object)
-  const volume = computeVoxelVolume(soup.positions, soup.indices, { resolution })
+  const volume = computeVoxelVolume(soup.positions, soup.indices, resolution)
   const face = (i: number) => volume.min[along] + i * volume.cellSize
   // A camera on the + side sees the highest run first and enters it at its high end
   const fromPlus = camera[0] === '+'
 
   return grid.map(([pu, pv]) => {
-    // The world point at `depth` along the line
     const at = (depth: number): Vec3 => {
-      const p = [0, 0, 0]
+      const p: [number, number, number] = [0, 0, 0]
       p[along] = depth
       p[u] = pu
       p[v] = pv
-      return [p[0], p[1], p[2]]
+      return p
     }
     // Runs of solid cells [first, last] in the column under the point, in increasing coordinate
     const cell = cellAt(volume, at(0))

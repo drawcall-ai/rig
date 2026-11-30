@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import { Worker, type TransferListItem } from 'node:worker_threads'
 import { blur } from '../src/skin/blur.js'
@@ -8,6 +7,7 @@ import type { WorkerHandle } from '../src/skin/worker.js'
 import { prepare } from '../src/skin/wasm/prepare.js'
 import { run, type Task } from '../src/skin/wasm/run.js'
 import { createBlurWorker } from '../dist/skin/worker/node.js'
+import { hash } from './hash.js'
 
 function fixture(dimensions: [number, number, number] = [5, 4, 3]): PreparedSolve {
   const cells = dimensions[0] * dimensions[1] * dimensions[2]
@@ -31,18 +31,13 @@ function fixture(dimensions: [number, number, number] = [5, 4, 3]): PreparedSolv
   return { grid: { dimensions, isInsideFlat, insideIndices, flatToLocal }, initial }
 }
 
-function hash(weights: WeightBuffers): string {
-  return createHash('sha256').update(weights.bones)
-    .update(new Uint8Array(weights.weights.buffer, weights.weights.byteOffset, weights.weights.byteLength))
-    .update(weights.count).digest('hex')
-}
 
-// Captured from the pre-WASM JavaScript kernel (07c8c98), including inactive slots.
+// Exact kernel output, including inactive slots, for every worker count.
 const cases = [
-  { cap: 0, iterations: 0, hash: 'a326fda63dc2985e6c0ad71c449fc997a2431a86a168813e4c511fe713766bcd' },
-  { cap: 1, iterations: 1, hash: '19befd6d69d6a13cc9e7638ef559217461c598c7149836fa54fe6cdfadf04b06' },
-  { cap: 12, iterations: 12, hash: '867d6ac41e3a325c6fe2a7487cafcb1be2f9705b47ecd536566712ce97ac0f18' },
-  { cap: 100, iterations: 24, hash: '519b6d00a389dd173cf6e3e3fcd77a8242ae7ce5ee8627d34c63a9d69c179b35' },
+  { cap: 0, iterations: 0, hash: 'a326fda63dc2985e' },
+  { cap: 1, iterations: 1, hash: '19befd6d69d6a13c' },
+  { cap: 12, iterations: 12, hash: '867d6ac41e3a325c' },
+  { cap: 100, iterations: 24, hash: '519b6d00a389dd17' },
 ]
 
 for (const expected of cases) {
@@ -57,7 +52,8 @@ for (const expected of cases) {
           worker.postMessage(task, [])
         })))
       assert.deepEqual(iterations, Array(count).fill(expected.iterations), `cap ${expected.cap}, ${count} workers: convergence`)
-      assert.equal(hash(work.result(iterations[0])), expected.hash, `cap ${expected.cap}, ${count} workers: exact JS output`)
+      const { bones, weights, count: counts } = work.result(iterations[0])
+      assert.equal(hash(bones, weights, counts), expected.hash, `cap ${expected.cap}, ${count} workers: exact output`)
     } finally {
       await Promise.all(workers.map((worker) => worker.terminate()))
     }
@@ -100,4 +96,4 @@ if (availableParallelism() > 1) {
   }
 }
 
-console.log('WASM exact JS parity, shared memory, convergence and blocked-peer cleanup ok')
+console.log('WASM kernel output, shared memory, convergence and blocked-peer cleanup ok')

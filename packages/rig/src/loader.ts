@@ -4,7 +4,7 @@ import { bind } from './skin/bind.js'
 import { cachedWeights } from './skin/cache.js'
 import type { SkeletonBone } from './skin/skeleton.js'
 import type { SkinReport } from './skin/weights.js'
-import { Resources } from './resources.js'
+import { collect, dispose } from './resources.js'
 import { checkResolution } from './measure/voxelize.js'
 
 export interface RigRequest {
@@ -39,25 +39,21 @@ export interface CacheOptions {
  * plugin warms each literal `new CachedRigLoader().loadAsync({ ... })` in Node, so browsers read the weights.
  */
 export class CachedRigLoader {
-  private readonly cachePath: string | undefined
-
-  constructor({ cachePath }: CacheOptions = {}) {
-    this.cachePath = cachePath
-  }
+  constructor(private readonly options: CacheOptions = {}) {}
 
   async loadAsync({ object: create, skeleton, resolution = 128 }: RigRequest): Promise<RigResult> {
-    checkResolution(resolution, 'CachedRigLoader resolution')
+    checkResolution(resolution, 'new CachedRigLoader().loadAsync({ ..., resolution: 128 })')
     const root = boneTree(skeleton)
     const object = await create()
-    const resources = new Resources()
-    resources.collect(object)
+    // Bound meshes replace the source meshes, whose geometry is owned as well
+    const owned = collect(object, new Set())
     try {
-      const { report, skeleton: bound } = await bind(object, root, resolution, cachedWeights(this.cachePath))
-      resources.collect(object)
-      return { object, skeleton: bound, report, dispose: () => resources.dispose() }
+      const { report, skeleton: bound } = await bind(object, root, resolution, cachedWeights(this.options.cachePath))
+      collect(object, owned)
+      return { object, skeleton: bound, report, dispose: () => dispose(owned) }
     } catch (error) {
-      resources.collect(object)
-      return resources.fail(error)
+      dispose(collect(object, owned))
+      throw error
     }
   }
 }

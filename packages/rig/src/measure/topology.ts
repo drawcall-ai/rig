@@ -1,5 +1,6 @@
 /** Connectivity of triangle arrays, including vertices split by normal and UV seams. */
 
+import { Box3, Vector3 } from 'three'
 import type { Vec3 } from '../vec3.js'
 
 export interface MeshPiece {
@@ -14,26 +15,21 @@ export interface MeshPiece {
 /** Largest first; indices into this list name pieces in `SkeletonBone.pieces`. */
 export function meshPieces(positions: Float32Array, indices: Uint32Array): MeshPiece[] {
   const root = connect(positions, indices)
-  const grouped = new Map<number, { vertices: number[]; min: number[]; max: number[]; sum: number[] }>()
+  const grouped = new Map<number, { vertices: number[]; bounds: Box3; sum: Vector3 }>()
+  const point = new Vector3()
   for (let v = 0; v < root.length; v++) {
-    let piece = grouped.get(root[v])
-    if (!piece) {
-      piece = { vertices: [], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], sum: [0, 0, 0] }
-      grouped.set(root[v], piece)
-    }
+    const piece = grouped.get(root[v]) ?? { vertices: [], bounds: new Box3(), sum: new Vector3() }
+    grouped.set(root[v], piece)
     piece.vertices.push(v)
-    for (let a = 0; a < 3; a++) {
-      const p = positions[v * 3 + a]
-      piece.min[a] = Math.min(piece.min[a], p)
-      piece.max[a] = Math.max(piece.max[a], p)
-      piece.sum[a] += p
-    }
+    point.fromArray(positions, v * 3)
+    piece.bounds.expandByPoint(point)
+    piece.sum.add(point)
   }
-  const pieces = [...grouped.values()].map(({ vertices, min, max, sum }): MeshPiece => ({
+  const pieces = [...grouped.values()].map(({ vertices, bounds, sum }): MeshPiece => ({
     vertices,
-    min: [min[0], min[1], min[2]],
-    max: [max[0], max[1], max[2]],
-    center: [sum[0] / vertices.length, sum[1] / vertices.length, sum[2] / vertices.length],
+    min: bounds.min.toArray(),
+    max: bounds.max.toArray(),
+    center: [sum.x / vertices.length, sum.y / vertices.length, sum.z / vertices.length],
   }))
   // Ties broken by position so the order is stable across runs
   return pieces.sort((p, q) => q.vertices.length - p.vertices.length || p.min[0] - q.min[0] || p.min[1] - q.min[1] || p.min[2] - q.min[2])

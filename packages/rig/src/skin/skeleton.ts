@@ -5,7 +5,7 @@
  */
 
 import { distance, type Vec3 } from '../vec3.js'
-import { MAX_BONES_PER_SOLVE, type BoneLine } from './solve.js'
+import { MAX_BONES, type BoneLine } from './solve.js'
 
 /**
  * One bone of a skeleton. `Name` is the union of the skeleton's bone names: write the skeleton `as const`
@@ -37,7 +37,7 @@ export interface ResolvedBone extends SkeletonBone {
 
 /** Validates the bones and resolves parents, children, segment ends and which bones deform. */
 export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] {
-  if (bones.length > MAX_BONES_PER_SOLVE) throw new Error(`skeleton has ${bones.length} bones, max ${MAX_BONES_PER_SOLVE}`)
+  if (bones.length > MAX_BONES) throw new Error(`skeleton has ${bones.length} bones, max ${MAX_BONES}`)
 
   const indexOf = new Map<string, number>()
   for (const [i, bone] of bones.entries()) {
@@ -57,13 +57,11 @@ export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] 
     if (index === undefined) throw new Error(`bone "${bone.name}" has unknown parent "${bone.parent}"`)
     return index
   })
-  for (let i = 0; i < bones.length; i++) {
-    const seen = new Set<number>()
-    for (let j = i; j >= 0; j = parentIndices[j]) {
-      if (seen.has(j)) throw new Error(`bone "${bones[i].name}" is part of a parent cycle`)
-      seen.add(j)
+  parentIndices.forEach((_, i) => {
+    for (let j = i, steps = 0; j >= 0; j = parentIndices[j], steps++) {
+      if (steps > bones.length) throw new Error(`bone "${bones[i].name}" is part of a parent cycle`)
     }
-  }
+  })
 
   const children = bones.map((): number[] => [])
   parentIndices.forEach((parent, i) => parent >= 0 && children[parent].push(i))
