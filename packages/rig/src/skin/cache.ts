@@ -1,36 +1,37 @@
 import { CacheEntry } from '@drawcall/cache'
 import { REVISION } from 'three'
+import { rounded } from '../digest.js'
 import { computeWeights } from './worker.js'
 import type { SkinSolution } from './weights.js'
+import type { SkeletonBone } from './skeleton.js'
 
-/** Keyed by the solver's inputs, the geometry a load creates rather than how it creates it. */
-export function cachedWeights(cachePath: string | undefined): typeof computeWeights {
-  return async (positions, indices, skeleton, resolution) => {
+/**
+ * A solve for bind() that reads the cache, keyed by what the solver gets: `geometry`, a digest that identifies the
+ * geometry bind() measures alike in every engine; the bones, their joints rounded as digestModel() rounds transforms;
+ * and the resolution. A solve gets the bones through `pieces`, which gives them the pieces they bind in that geometry
+ * where the key holds others that determine them.
+ */
+export function cachedWeights(cachePath: string | undefined, geometry: string, pieces = (bones: readonly SkeletonBone[]) => bones): typeof computeWeights {
+  return async (positions, indices, bones, resolution) => {
     const vertices = positions.length / 3
     const entry = new CacheEntry({
-      // Bump when solver behavior or the encoded result format changes.
-      version: 'rig-weights@2',
+      // Bump when the key or the encoded result format changes; the solver code is an input.
+      version: 'rig-weights@3',
       basePath: cachePath,
       dependencies: {
-        positions: { value: await digest(positions) },
-        indices: { value: await digest(indices) },
+        geometry: { value: geometry },
         resolution: { value: resolution },
         // Voxelization uses three's geometry tests
         three: { value: REVISION },
-        skeleton: { value: skeleton.map(({ name, parent, position, pieces }) => ({ name, parent: parent ?? null, position, pieces: pieces ?? null })) },
+        skeleton: { value: bones.map(({ name, parent, position, pieces }) => ({ name, parent: parent ?? null, position: rounded(position), pieces: pieces ?? null })) },
       },
     })
     const bytes = await entry.load()
     if (bytes) return decode(bytes, vertices)
-    const result = await computeWeights(positions, indices, skeleton, resolution)
+    const result = await computeWeights(positions, indices, pieces(bones), resolution)
     await entry.save(encode(result))
     return result
   }
-}
-
-async function digest(bytes: BufferSource): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
-  return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 /** The skin indices, the skin weights, then the report as JSON. */

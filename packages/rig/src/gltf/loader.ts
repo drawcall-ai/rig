@@ -1,6 +1,6 @@
 import type { LoadingManager } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'meshoptimizer'
+import { MeshoptDecoder } from 'meshoptimizer/decoder'
 import { requireTextures } from './textures.js'
 
 /**

@@ -1,3 +1,4 @@
+import './offline.js'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -5,8 +6,25 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial, SkinnedMesh } from 'three'
-import { CachedRigLoader, ModelLoader, type RigRequest, type RigResult, type SkeletonBone } from '../dist/node.js'
+import { CachedRigLoader, ModelLoader, type RigRequest, type RigResult, type SkeletonBone } from '../dist/index.js'
+import { digestModel } from '../dist/digest.js'
 import { makeCapsule } from './capsule.js'
+
+// models a load treats differently key apart: one with morph targets (which the face rig refuses), one whose single
+// material becomes an array (whose groups the face rig keeps)
+{
+  const model = (change: (mesh: Mesh) => void = () => {}) => {
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new BufferAttribute(Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), 3))
+    const mesh = new Mesh(geometry, new MeshBasicMaterial())
+    change(mesh)
+    return digestModel(new Group().add(mesh))
+  }
+  const plain = await model()
+  assert.equal(await model(), plain, 'the same model keys alike')
+  assert.notEqual(await model((mesh) => { mesh.geometry.morphAttributes.position = [mesh.geometry.getAttribute('position').clone()] }), plain, 'morph targets key apart')
+  assert.notEqual(await model((mesh) => { mesh.material = [new MeshBasicMaterial()] }), plain, 'an array of one material keys apart')
+}
 
 const directory = await mkdtemp(join(tmpdir(), 'rig-cache-'))
 const models = await mkdtemp(join(tmpdir(), 'rig-models-'))
@@ -105,6 +123,7 @@ try {
     geometry.setIndex(new BufferAttribute(mesh.indices.slice(), 1))
     return new Group().add(new Mesh(geometry, new MeshBasicMaterial()))
   }
+  await assert.rejects(new CachedRigLoader().loadAsync({ object: () => capsule().children[0], skeleton: bones, resolution: 16 }), /object\(\) returned a Mesh; return a container/)
   const procedural = () => new CachedRigLoader().loadAsync({ object: capsule, skeleton: bones, resolution: 16 })
   await procedural().then((result) => result.dispose())
   await procedural().then((result) => result.dispose())
