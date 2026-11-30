@@ -33,17 +33,14 @@ export function place(a: Anatomy, jaw: [string, THREE.Matrix4][], modelToReferen
   }
 }
 
-const LOOK_DIRECTIONS = ['In', 'Out', 'Up', 'Down'] as const
-
 /** The eyeLook shapes of the eye centered at `center` as rotations about it, in reference space. */
 function looks(center: THREE.Vector3, side: 'Left' | 'Right'): [string, THREE.Matrix4][] {
   // the left eye sits at -z, and a turn about +y swings the gaze (+x) toward -z
   const out = side === 'Left' ? 1 : -1
   const Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1)
-  const turns: Record<keyof typeof LOOK, [THREE.Vector3, number]> = { In: [Y, -out], Out: [Y, out], Up: [Z, 1], Down: [Z, -1] }
-  return LOOK_DIRECTIONS.map((direction) => {
-    const [axis, sign] = turns[direction]
-    const turn = new THREE.Matrix4().makeRotationAxis(axis, sign * LOOK[direction])
+  const turns = { In: [Y, -out], Out: [Y, out], Up: [Z, 1], Down: [Z, -1] } as const
+  return Object.entries(turns).map(([direction, [axis, sign]]) => {
+    const turn = new THREE.Matrix4().makeRotationAxis(axis, sign * LOOK)
     const m = new THREE.Matrix4().makeTranslation(center).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(center.clone().negate()))
     return [`eyeLook${direction}${side}`, m]
   })

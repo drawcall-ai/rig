@@ -22,7 +22,7 @@ console.log(rig.report)
 
 Install `@drawcall/rig three @drawcall/cache`. Add the `cache()` Vite plugin from `@drawcall/cache/vite` so apps compute weights and face rigs for the loads in their source during development and builds, instead of in the browser. Use the packaged [rig skill](skills/rig/SKILL.md) for the measurement, skeleton, and deformation workflow. Skills ship with their packages under `skills/`.
 
-A load can also rig a face from landmarks on its skin (`face`), adding eyeballs, teeth, a tongue and the 52 ARKit blendshapes, which any ARKit-compatible driver can animate, plus eye bones for bone-based gaze. The face's motion table in `assets/motions.gltf` comes from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), licensed under MIT.
+A load can also rig a face from landmarks on its skin (`face`), adding eyeballs, teeth, a tongue and the 52 ARKit blendshapes, which any ARKit-compatible driver can animate (an `eyeLook` weight of 1 turns the eye `LOOK`, 0.5 rad, as on Ready Player Me avatars), plus eye bones for bone-based gaze. The face's motion table in `assets/motions.gltf` comes from [ICT-FaceKit](https://github.com/ICT-VGL/ICT-FaceKit), licensed under MIT.
 
 Skinning uses WebAssembly in workers. To enable parallel computation in browsers, serve over HTTPS (or localhost) with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Pages without shared-memory support use the same solver in one worker. Node.js enables parallel computation automatically.
 
