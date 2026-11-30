@@ -153,7 +153,9 @@ function bakedGeometry(geometry: THREE.BufferGeometry, mesh: THREE.Mesh, worldTo
   if (normal) geometry.setAttribute('normal', bake(normal, normalMatrix, true))
   const morphs = geometry.morphAttributes
   if (morphs.position) morphs.position = morphs.position.map((delta) => bake(delta, linear, false))
-  if (morphs.normal) morphs.normal = morphs.normal.map((delta) => bake(delta, normalMatrix, false))
+  // a normal delta scales with its normal, which baking keeps unit
+  const unit = normalMatrix.clone().multiplyScalar(1 / Math.cbrt(Math.abs(normalMatrix.determinant())))
+  if (morphs.normal) morphs.normal = morphs.normal.map((delta) => bake(delta, unit, false))
   // A mirroring transform flips the winding once baked
   const index = geometry.getIndex()
   if (index && transform.determinant() < 0) {

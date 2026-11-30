@@ -1,6 +1,6 @@
 ---
 name: rig
-description: Rig glTF/GLB models and procedural three.js objects for animation with @drawcall/rig, as a cached rig load in a Vite app's source. Use when asked to rig, skin, add a skeleton or armature, make a mesh animatable, or skin a model at runtime in a three.js app from a serialized skeleton. Not for modeling or animating an already suitable rig.
+description: Rig glTF/GLB models and procedural three.js objects for animation with @drawcall/rig, as a cached rig load in a Vite app's source, including faces driven by ARKit blendshapes (eyes, teeth, tongue). Use when asked to rig, skin, add a skeleton or armature, make a mesh animatable, add facial rigging or blendshapes, or skin a model at runtime in a three.js app from a serialized skeleton. Not for modeling or animating an already suitable rig.
 ---
 
 # Rigging a model
@@ -13,7 +13,7 @@ npm install @drawcall/rig three @drawcall/cache
 
 ## Inspect before defining joints
 
-Load the model with rig's `ModelLoader`, which reads in Node as in browsers, and measure it in a Node script or in the running app. Render views with [vitexec](https://github.com/drawcall-ai/vitexec/blob/main/packages/vitexec/skills/vitexec/SKILL.md) scripts in the app's page: a script imports what it inspects by root path, such as `import { character } from '/src/character.ts'`, and renders it with its own renderer and cameras before taking the screenshot. Use orthographic side, front, and top views to identify anatomy and facing direction. Focus on small articulated regions before choosing their controls; full-body views can hide fingers or wing rays.
+Load the model with rig's `ModelLoader`, which reads in Node as in browsers, and measure it in a Node script or in the running app. Render views with [vitexec](https://github.com/drawcall-ai/vitexec/blob/main/packages/vitexec/skills/vitexec/SKILL.md) scripts in the app's page: a script imports what it inspects, and any helper of its own, by root path, such as `import { character } from '/src/character.ts'`, since a relative import does not resolve, and renders it with its own renderer and cameras before taking the screenshot. Use orthographic side, front, and top views to identify anatomy and facing direction. Focus on small articulated regions before choosing their controls; full-body views can hide fingers or wing rays.
 
 The creature's own left is `up × forward`: facing +z, left is +x; facing +x, left is -z. Naming sides from the camera's left silently swaps the rig.
 
@@ -43,9 +43,9 @@ export const character = () => new CachedRigLoader().loadAsync({
 
 `rig.object` is the created model, its meshes bound to the new skeleton; add it to the scene and call `rig.dispose()` when removing it. Each load creates and rigs a fresh object, so iterating on the skeleton always starts from the original model rather than compounding the previous result's deformation. For an object that exists only at runtime, use `skin()` directly, which computes on every call: pass a skeleton list when joints are data, or build bones with `bone()` when joints are built in code.
 
-Add the `cache()` plugin from `@drawcall/cache/vite`, which computes the weights of each load in the app's source in Node during development and builds; a load it cannot see recomputes in every browser session. So write one literal load per model, as above: the skeleton and resolution as JSON, and the `object` function inline, importing what it uses dynamically. Weights are keyed by the geometry the function creates, the skeleton and the resolution, so changing the function without changing that geometry keeps them. Give `ModelLoader` the model's path below `public/` without a leading slash, which also resolves under a Vite `base` for pages at the app's root; under a base, browsers also need the cache's URL: `` new CachedRigLoader({ cachePath: `${import.meta.env.BASE_URL}_cache/` }) ``. Follow the installed cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` for the plugin and deployment. Outside Vite, a Node script computes and saves weights directly.
+Add the `cache()` plugin from `@drawcall/cache/vite`, which computes the weights and face rig of each load in the app's source in Node during development and builds; a load it cannot see recomputes in every browser session. So write one literal load per model, as above: the skeleton and resolution as JSON, and the `object` function inline, importing what it uses dynamically. Results are keyed by the geometry the function creates, the skeleton, the resolution and, for a face, the landmarks and the face mesh's maps and normal maps, so changing the function without changing those keeps them. The face rig identifies a map's image by the file `ModelLoader` read it from, or a `DataTexture` by its pixels, and refuses other images on the face mesh, such as one a browser decoded. Give `ModelLoader` the model's path below `public/` without a leading slash, which also resolves under a Vite `base` for pages at the app's root; under a base, browsers also need the cache's URL: `` new CachedRigLoader({ cachePath: `${import.meta.env.BASE_URL}_cache/` }) ``. Follow the installed cache skill at `node_modules/@drawcall/cache/skills/cache/SKILL.md` for the plugin and deployment. Outside Vite, a Node script computes and saves weights and the face rig directly.
 
-Skinning reads joints and mesh in world space. Return the model untransformed at the origin and place `rig.object` after loading: a model moved first no longer matches a skeleton measured in model coordinates.
+Skinning reads joints and mesh in world space. Return the model untransformed at the origin and place `rig.object` after loading: a model moved first no longer matches a skeleton measured with the model at the origin.
 
 ## Choose a skeleton the solver can use
 
@@ -58,6 +58,39 @@ Choose controls from intended movement and visible anatomy, rather than connecti
 Use `pieces` assignments for rigid components such as eyes, armor, and props, pinned to the joint that moves them. Fully rigid assemblies can assign every piece and avoid the voxel solve. Components spanning articulations need deforming segments. A short torso bone can hold a fused jacket or belly away from a moving limb.
 
 A joint separates the parent's weight region from the child's. If a shoulder cap stays behind when the arm rises, moving the arm joint toward the body can bring that region onto the arm's segment. On curved anatomy, interior endpoints can still put a straight segment outside the solid; follow measured curvature with intermediate joints before increasing resolution. More bones alone do not improve the result: a segment needs enough geometry and voxel resolution to influence it.
+
+## Rig a face
+
+A load with `face: { head, landmarks }` rigs the face before skinning: it opens the mouth into a cavity, puts eyeballs in sockets, adds teeth and a tongue, and bakes the ARKit blendshapes. You place surface landmarks; their doc comments on `FaceLandmarks` say where each goes. It suits a face whose eyes are painted on closed skin and whose lips meet, on one mesh without morph targets. The face may come already skinned, as auto-rigged models do; place the landmarks on it as its bones currently pose it, which is what the load measures. A head with eye holes or separate eyeball meshes is not supported; say so rather than forcing it. A `pieces` assignment cannot share the face's mesh, which the face rig rebuilds, so split hair or a prop fused into it into a mesh of its own in `object`. The skeleton needs the head bone named in `head`, containing the skull; for a face alone a chain such as `Spine → Neck → Head → HeadTop_End` is enough, though it weights the whole body to that chain.
+
+Place landmarks from evidence, not from proportions. Render an orthographic front view of the head at a size where an eye spans dozens of pixels, read where features sit in the coordinates the skeleton uses, then take each point's depth from a `THREE.Raycaster` cast along the face's backward direction onto the face mesh: the first hit is the visible skin. On a dense mesh, raycast a copy holding only the head's triangles; a full scan takes minutes. `pick()` measures in voxels, millimeters too coarse for an eye a centimeter wide. Eyes are easiest to place on the texture, so render with original materials. The mouth corners follow the painted lips, the heights of the mouth's midline its shape; the `FaceLandmarks` docs say how. Draw the placed points as small markers over front and side views and correct any that float off the skin or sit on the wrong feature: a mouth corner placed on the cheek or a lid point on the brow distorts every shape around it.
+
+```ts
+// in the load, next to skeleton and resolution — illustrative values for a head facing +x
+face: {
+  head: 'Head',
+  landmarks: {
+    eyeInnerLeft: [0.048, 0.42, -0.0106], eyeInnerRight: [0.048, 0.42, 0.0106],
+    // ...every landmark of FaceLandmarks
+    hairline: [0.055, 0.4335, 0],
+  },
+},
+```
+
+Check `rig.face.deviation` first and re-place any landmark it flags, then check the shapes themselves on a close-up, mesh-only render: set one shape at a time to 1 on every mesh whose `morphTargetDictionary` has it and compare it with the neutral face. Check at least `jawOpen`, `mouthSmileLeft`, `mouthFunnel`, `eyeBlinkLeft`, `browInnerUp` and `noseSneerLeft`. Judge `jawOpen` and `tongueOut` at about 0.4, the jaw as speech opens it; at 1 the opening is wide and the lower lip thin by design.
+
+At rest the lips should meet with no gap or seam, and the eyes should look forward with the lids just over the iris. `jawOpen` should open the mouth cleanly onto teeth and tongue, `eyeBlink` should close the lids fully, the forehead should ease into the hairline without a crease, and nothing well above it should move. A torn mouth corner or a lid that misses the eyeball points to the corresponding landmarks, and white showing above the iris at rest, staring, means `lidUpper` is too high; in a narrow opening the iris may nearly fill it. On `jawOpen` the lower teeth should sit just behind the lower lip, which drops with the jaw in a smooth curve. `lowerLip` and `chin` are forgiving: place them as their doc comments say rather than tuning them by millimeters. Paint that disagrees with the shape, such as a lip shadow painted below the lower lip or a lash band, stays on the skin as it moves, which no landmark fixes.
+
+For teeth, a tongue or eyes that match a stylized character, pass `parts`, an inline function written like `object`; the doc comment on `FaceOptions.parts` gives the node names, units and orientation they need, which is glTF's own. Eyeballs fill each socket while their iris keeps a human size, since a larger one makes a face stare, so an iris that looks small on big eyes is intended. Changing parts keeps the cached face rig and recomputes only the weights. Teeth showing through the closed lips, or eyeballs through the lids, mean the parts are bigger than the convention's mouth or unit eyeball.
+
+```ts
+parts: async () => {
+  const { ModelLoader } = await import('@drawcall/rig')
+  return (await new ModelLoader().loadAsync('models/face-parts.glb')).scene
+},
+```
+
+To animate the face, use any ARKit-compatible driver (Live Link Face, MediaPipe, Audio2Face or hand-set values); for bone-based gaze, see `FACE_BONES`.
 
 ## Iterate from evidence
 

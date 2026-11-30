@@ -6,6 +6,7 @@ import { DataTexture, LoaderUtils, type LoadingManager } from 'three'
 import { publicURL } from '@drawcall/cache'
 import type { GLTF, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { ModelLoader as BaseLoader } from './loader.js'
+import { definition } from './textures.js'
 
 /** Reads `file:` URLs, remote URLs and public files without browser globals. */
 export class ModelLoader extends BaseLoader {
@@ -45,16 +46,6 @@ async function read(location: string, headers: Record<string, string>, credentia
   const response = await fetch(url, { headers, credentials: credentials ? 'include' : 'same-origin' })
   if (!response.ok) throw new Error(`ModelLoader: ${response.status} ${response.statusText} loading ${location}`)
   return response.arrayBuffer()
-}
-
-/** A buffer or image of the glTF JSON, the fields that locate its data checked, since the file is external input. */
-function definition(parser: GLTFParser, kind: 'buffers' | 'images', index: number) {
-  const fields = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? { ...value } : {})
-  const list = fields(parser.json)[kind]
-  const { uri, bufferView, mimeType } = fields(Array.isArray(list) ? list[index] : undefined)
-  if (uri !== undefined && typeof uri !== 'string') throw new Error(`ModelLoader: ${kind}[${index}].uri must be a string`)
-  if (bufferView !== undefined && typeof bufferView !== 'number') throw new Error(`ModelLoader: ${kind}[${index}].bufferView must be a number`)
-  return { uri, bufferView, mimeType: typeof mimeType === 'string' ? mimeType : undefined }
 }
 
 function resources(parser: GLTFParser, credentials: boolean): { name: string } {
