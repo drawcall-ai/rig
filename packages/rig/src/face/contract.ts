@@ -37,15 +37,15 @@ export interface FaceOptions {
 export const FACE_BONES = { leftEye: 'LeftEye', rightEye: 'RightEye', teeth: 'Teeth' } as const
 
 /**
- * Radians an eye turns at an eyeLook weight of 1, which ARKit leaves open: the convention @drawcall/animate's face
- * drivers use, and the angles to turn FACE_BONES' eyes by.
+ * Radians an eye turns at an eyeLook weight of 1, in each direction, which ARKit leaves open: about as far as Ready Player
+ * Me avatars' eyes turn, so drivers made for them aim these eyes too; also the angle to turn FACE_BONES' eyes by.
  */
-export const LOOK = { In: 0.6, Out: 0.6, Up: 0.5, Down: 0.5 } as const
+export const LOOK = 0.5
 
 export interface FaceResult {
   /**
    * The face's morph targets, the 52 ARKit blendshapes, on each mesh RigRequest.face adds that they move, with any
-   * other morph targets of FaceOptions.parts. The `eyeLook` shapes also turn the eyeballs (FACE_BONES gives the angles).
+   * other morph targets of FaceOptions.parts. The `eyeLook` shapes also turn the eyeballs (LOOK gives the angle).
    */
   shapes: string[]
   /**
