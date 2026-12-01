@@ -2,6 +2,8 @@
  * The motion table: control points on a reference face (ICT-FaceKit's generic neutral face, MIT) and how each ARKit
  * shape moves them. Its file holds them in reference space, where every face rigging step runs: the reference face's
  * frame, in meters, facing +x with y up and the head's left at -z, so distances there are those of a human head.
+ * `browOuterUp*` moves only what `browInnerUp` leaves of the brow's raise (none of the inner brow, most of the outer), so
+ * the two together raise the brow once, about 12 mm, as ARKit's outer and inner brow raisers do.
  */
 
 import * as THREE from 'three'
