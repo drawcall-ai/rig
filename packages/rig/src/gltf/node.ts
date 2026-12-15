@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { DataTexture, LoaderUtils, type LoadingManager } from 'three'
-import { publicURL } from '@drawcall/cache'
+import { resolvePublicURL } from '@drawcall/cache'
 import type { GLTF, GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 import { ModelLoader as BaseLoader } from './loader.js'
 import { definition } from './textures.js'
@@ -34,7 +34,7 @@ export class ModelLoader extends BaseLoader {
 function fetchable(location: string): URL {
   if (isAbsolute(location) && !location.startsWith('/')) return pathToFileURL(location)
   if (/^[a-z][a-z\d+.-]*:/i.test(location)) return new URL(location)
-  return new URL(publicURL(location.startsWith('/') ? location : `/${location}`))
+  return new URL(resolvePublicURL(location.startsWith('/') ? location : `/${location}`))
 }
 
 async function read(location: string, headers: Record<string, string>, credentials: boolean): Promise<ArrayBuffer> {

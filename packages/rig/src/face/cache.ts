@@ -20,26 +20,28 @@ import type { FaceOptions, FaceResult } from './contract.js'
  * are not in the key: the edit places whichever parts a load adds, under its head. Also returns `geometry`, a digest
  * of `model`, the stored edit and the parts, which identifies the rigged geometry.
  */
-export async function cachedFace(object: Object3D, skeleton: readonly SkeletonBone[], options: FaceOptions, model: string, cachePath: string | undefined): Promise<{ root: Bone; pieces: (bones: readonly SkeletonBone[]) => SkeletonBone[]; face: FaceResult; geometry: string }> {
+export async function cachedFace(object: Object3D, skeleton: readonly SkeletonBone[], options: FaceOptions, model: string): Promise<{ root: Bone; pieces: (bones: readonly SkeletonBone[]) => SkeletonBone[]; face: FaceResult; geometry: string }> {
   // before the key reads them
   unskin(object)
   const follow = followPieces(object, skeleton)
   const entry = new CacheEntry({
-    // Bump only when the key or the stored format changes: the cache plugin records the rigging code and its motion
-    // table as inputs, so changing them recomputes the entry anyway.
-    version: 'rig-face@10',
-    basePath: cachePath,
-    dependencies: {
-      model: { value: model },
-      landmarks: { value: { ...options.landmarks } },
-      textures: { value: await sources(faceMesh(object, options.landmarks.noseTip)) },
+    // The motion table ships with the solver. Bump for changes to either or to the GLB format.
+    version: '@drawcall/rig/face@11',
+    inputs: {
+      model,
+      landmarks: { ...options.landmarks },
+      textures: await sources(faceMesh(object, options.landmarks.noseTip)),
+    },
+    async compute() {
+      const { computeFace } = await import('./rig/index.js')
+      return { 'face.glb': await computeFace(object, options.landmarks) }
     },
   })
   // the parts load beside the stored edit
-  const [parts, stored] = await Promise.all([(options.parts ?? defaultParts)(), entry.load()])
+  const [parts, stored] = await Promise.all([(options.parts ?? defaultParts)(), entry.load('face.glb')])
   checkParts(parts)
   // copied, as the cache's bytes may sit on a shared buffer, which digests do not take
-  const bytes = stored ? new Uint8Array(stored) : await rigFace(object, options, entry)
+  const bytes = new Uint8Array(stored)
   const geometry = await digest(new TextEncoder().encode(model + await digest(bytes) + await digestModel(parts)))
   const { bones, owned, ...face } = await applyFace(object, bytes, parts)
   const root = boneTree([...skeleton, ...bones.map((bone) => ({ ...bone, parent: options.head }))])
@@ -71,14 +73,6 @@ function sources(mesh: Mesh) {
     if (ArrayBuffer.isView(data)) return { source: await digest(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()), ...sampling }
     throw new Error(`face: cannot identify texture "${texture.name}" of material "${material.name}" on mesh "${mesh.name}" for the face rig's cache; load the model with ModelLoader, or give it a DataTexture`)
   }))
-}
-
-/** Computes the edit and saves it. */
-async function rigFace(object: Object3D, options: FaceOptions, entry: CacheEntry): Promise<Uint8Array<ArrayBuffer>> {
-  const [{ computeFace }, { MOTIONS }] = await Promise.all([import('./rig/index.js'), import('./rig/motions.js')])
-  const bytes = await computeFace(object, options.landmarks)
-  await entry.save(bytes, { dependencies: [{ path: MOTIONS.href }] })
-  return bytes
 }
 
 /**

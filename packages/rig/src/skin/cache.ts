@@ -11,26 +11,21 @@ import type { SkeletonBone } from './skeleton.js'
  * and the resolution. A solve gets the bones through `pieces`, which gives them the pieces they bind in that geometry
  * where the key holds others that determine them.
  */
-export function cachedWeights(cachePath: string | undefined, geometry: string, pieces = (bones: readonly SkeletonBone[]) => bones): typeof computeWeights {
+export function cachedWeights(geometry: string, pieces = (bones: readonly SkeletonBone[]) => bones): typeof computeWeights {
   return async (positions, indices, bones, resolution) => {
     const vertices = positions.length / 3
     const entry = new CacheEntry({
-      // Bump when the key or the encoded result format changes; the solver code is an input.
-      version: 'rig-weights@3',
-      basePath: cachePath,
-      dependencies: {
-        geometry: { value: geometry },
-        resolution: { value: resolution },
-        // Voxelization uses three's geometry tests
-        three: { value: REVISION },
-        skeleton: { value: bones.map(({ name, parent, position, pieces }) => ({ name, parent: parent ?? null, position: rounded(position), pieces: pieces ?? null })) },
+      // Bump for solver or format changes.
+      version: '@drawcall/rig/weights@4',
+      inputs: {
+        geometry,
+        resolution,
+        three: REVISION,
+        skeleton: bones.map(({ name, parent, position, pieces }) => ({ name, parent: parent ?? null, position: rounded(position), pieces: pieces ?? null })),
       },
+      compute: async () => ({ 'weights.bin': encode(await computeWeights(positions, indices, pieces(bones), resolution)) }),
     })
-    const bytes = await entry.load()
-    if (bytes) return decode(bytes, vertices)
-    const result = await computeWeights(positions, indices, pieces(bones), resolution)
-    await entry.save(encode(result))
-    return result
+    return decode(await entry.load('weights.bin'), vertices)
   }
 }
 
