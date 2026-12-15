@@ -44,19 +44,12 @@ export interface RigResult {
   dispose(): void
 }
 
-export interface CacheOptions {
-  /** The URL browsers read cached rigs from, including any Vite base, such as `/app/_cache/`. Defaults to `/_cache/`. */
-  cachePath?: string
-}
-
 /**
  * Creates a model and rigs it, reusing the cached face rig for unchanged geometry and face options, and cached weights for
  * unchanged rigged geometry, skeleton and resolution. The cache plugin warms each literal
  * `new CachedRigLoader().loadAsync({ ... })` in Node, so browsers read both and run neither the face rigging nor the solver.
  */
 export class CachedRigLoader {
-  constructor(private readonly options: CacheOptions = {}) {}
-
   async loadAsync({ object: create, skeleton, resolution = 128, face: faceOptions }: RigRequest): Promise<RigResult> {
     checkResolution(resolution, 'new CachedRigLoader().loadAsync({ ..., resolution: 128 })')
     // validates the requested skeleton before the costly create; a face rig binds its own tree, with the face bones
@@ -74,9 +67,9 @@ export class CachedRigLoader {
       const model = await digestModel(object)
       // Loaded only for requests with a face, so body-only apps never load or fetch face code or its motion table.
       // Bundlers may still copy the motion table into a body-only build's assets, which nothing then requests.
-      const rigged = faceOptions && await (await import('./face/cache.js')).cachedFace(object, skeleton, faceOptions, model, this.options.cachePath)
+      const rigged = faceOptions && await (await import('./face/cache.js')).cachedFace(object, skeleton, faceOptions, model)
       collect(object, owned)
-      const solve = cachedWeights(this.options.cachePath, rigged?.geometry ?? model, rigged?.pieces)
+      const solve = cachedWeights(rigged?.geometry ?? model, rigged?.pieces)
       const { report, skeleton: bound } = await bind(object, rigged?.root ?? tree, resolution, solve)
       collect(object, owned)
       return { object, skeleton: bound, report, face: rigged?.face, dispose: () => dispose(owned) }

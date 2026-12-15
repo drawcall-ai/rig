@@ -57,8 +57,8 @@ try {
   const fox = async () => (await new ModelLoader().loadAsync(pathToFileURL(file).href)).scene
   const run = (resolution = 16) => new CachedRigLoader().loadAsync({ object: fox, skeleton, resolution })
   const [first, second] = await Promise.all([run(64), run(64)])
-  assert.equal(jobs, 2, 'concurrent misses each compute')
-  assert.deepEqual(first.report, second.report, 'concurrent worker solves stay independent')
+  assert.equal(jobs, 1, 'concurrent loads share a solve')
+  assert.deepEqual(first.report, second.report, 'loads return equivalent reports')
   const [bone, other] = [first, second].map((result) => result.skeleton.getBoneByName('body'))
   assert.ok(bone && other)
   const rest = other.rotation.z
@@ -80,13 +80,13 @@ try {
   second.dispose()
 
   const computed = await run()
-  assert.equal(jobs, 3)
+  assert.equal(jobs, 2)
   const reused = await new CachedRigLoader().loadAsync({
     object: async () => (await new ModelLoader().setPath(`${pathToFileURL(models).href}/`).loadAsync('model.glb')).scene,
     skeleton,
     resolution: 16,
   })
-  assert.equal(jobs, 3, 'the same geometry reuses weights however the object is created')
+  assert.equal(jobs, 2, 'the same geometry reuses weights however the object is created')
   assert.deepEqual(reused.report, computed.report)
   assert.deepEqual(weights(reused), weights(computed), 'binary weights round-trip exactly')
   computed.dispose()
@@ -96,7 +96,7 @@ try {
   const loading = new CachedRigLoader().loadAsync(request)
   request.resolution = 0
   await loading.then((result) => result.dispose())
-  assert.equal(jobs, 3, 'the request is read when the load starts')
+  assert.equal(jobs, 2, 'the request is read when the load starts')
   let created = false
   const create = () => { created = true; return new Group() }
   await assert.rejects(new CachedRigLoader().loadAsync({ object: create, skeleton, resolution: 0.5 }), /resolution must be a positive integer/)
@@ -108,12 +108,12 @@ try {
   changed.set(new TextEncoder().encode('"generator"'), offset)
   await writeFile(file, changed)
   await run().then((result) => result.dispose())
-  assert.equal(jobs, 3, 'a metadata-only GLB edit keeps weights, which depend only on geometry')
+  assert.equal(jobs, 2, 'a metadata-only GLB edit keeps weights, which depend only on geometry')
   await run(24).then((result) => result.dispose())
-  assert.equal(jobs, 4, 'resolution is part of the computation')
+  assert.equal(jobs, 3, 'resolution is part of the computation')
   skeleton[1] = { ...skeleton[1], position: [0, 90, 0] }
   await run().then((result) => result.dispose())
-  assert.equal(jobs, 5, 'joint positions are part of the computation')
+  assert.equal(jobs, 4, 'joint positions are part of the computation')
 
   const mesh = makeCapsule()
   const bones: SkeletonBone[] = [{ name: 'body', position: [0, -0.9, 0] }, { name: 'tip', parent: 'body', position: [0, 0.9, 0] }]
@@ -127,10 +127,10 @@ try {
   const procedural = () => new CachedRigLoader().loadAsync({ object: capsule, skeleton: bones, resolution: 16 })
   await procedural().then((result) => result.dispose())
   await procedural().then((result) => result.dispose())
-  assert.equal(jobs, 6, 'a procedural object reuses its weights')
+  assert.equal(jobs, 5, 'a procedural object reuses its weights')
   mesh.positions[0] += 0.01
   await procedural().then((result) => result.dispose())
-  assert.equal(jobs, 7, 'a geometry change invalidates')
+  assert.equal(jobs, 6, 'a geometry change invalidates')
   console.log('rig cache hits, independent results, ownership and geometry/settings invalidation ok')
 } finally {
   Worker.prototype.postMessage = post

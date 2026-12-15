@@ -28,7 +28,7 @@ export interface Motions {
 }
 
 /** The motion table's file, which computeFace() reads; a glTF holding the table, in millimeters, as its scene's extras. */
-export const MOTIONS = new URL('../../../assets/motions.gltf', import.meta.url)
+const MOTIONS = new URL('../../../assets/motions.gltf', import.meta.url)
 
 let loading: Promise<Motions> | undefined
 
