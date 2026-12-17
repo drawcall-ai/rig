@@ -9,6 +9,7 @@ import { collect, dispose } from './resources.js'
 import { checkResolution } from './measure/voxelize.js'
 import { checkFaceBones, type FaceOptions, type FaceResult } from './face/contract.js'
 import { checkLandmarks } from './face/landmarks.js'
+import { checkMasks, type Masks } from './skin/mask.js'
 
 export interface RigRequest {
   /**
@@ -31,6 +32,11 @@ export interface RigRequest {
    * ending its segment. Like every skinned mesh of the result, these sit directly under the object, beside the face mesh.
    */
   face?: FaceOptions
+  /**
+   * Brush strokes in world space per mask name, painting which vertices the skeleton's chains of that `mask` deform,
+   * such as a skirt's chains. A soft `falloff` blends into the body's skinning; a hard edge between 0 and 1 cuts the mesh.
+   */
+  mask?: Masks
 }
 
 export interface RigResult {
@@ -46,14 +52,15 @@ export interface RigResult {
 
 /**
  * Creates a model and rigs it, reusing the cached face rig for unchanged geometry and face options, and cached weights for
- * unchanged rigged geometry, skeleton and resolution. The cache plugin warms each literal
+ * unchanged rigged geometry, skeleton, resolution and masks. The cache plugin warms each literal
  * `new CachedRigLoader().loadAsync({ ... })` in Node, so browsers read both and run neither the face rigging nor the solver.
  */
 export class CachedRigLoader {
-  async loadAsync({ object: create, skeleton, resolution = 128, face: faceOptions }: RigRequest): Promise<RigResult> {
+  async loadAsync({ object: create, skeleton, resolution = 128, face: faceOptions, mask = {} }: RigRequest): Promise<RigResult> {
     checkResolution(resolution, 'new CachedRigLoader().loadAsync({ ..., resolution: 128 })')
     // validates the requested skeleton before the costly create; a face rig binds its own tree, with the face bones
     const tree = boneTree(skeleton)
+    checkMasks(mask, skeleton)
     if (faceOptions) {
       checkFaceBones(skeleton, faceOptions.head)
       checkLandmarks(faceOptions.landmarks)
@@ -69,8 +76,8 @@ export class CachedRigLoader {
       // Bundlers may still copy the motion table into a body-only build's assets, which nothing then requests.
       const rigged = faceOptions && await (await import('./face/cache.js')).cachedFace(object, skeleton, faceOptions, model)
       collect(object, owned)
-      const solve = cachedWeights(rigged?.geometry ?? model, rigged?.pieces)
-      const { report, skeleton: bound } = await bind(object, rigged?.root ?? tree, resolution, solve)
+      const solve = cachedWeights(rigged?.geometry ?? model, mask, rigged?.pieces)
+      const { report, skeleton: bound } = await bind(object, rigged?.root ?? tree, resolution, solve, mask)
       collect(object, owned)
       return { object, skeleton: bound, report, face: rigged?.face, dispose: () => dispose(owned) }
     } catch (error) {

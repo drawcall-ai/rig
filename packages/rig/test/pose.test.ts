@@ -3,7 +3,9 @@ import * as THREE from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { bone, ModelLoader, pose, skin } from '../dist/index.js'
+import { ModelLoader, pose } from '../dist/index.js'
+import { bone } from '../dist/bone.js'
+import { rigged } from './rigged.js'
 
 function update(object: THREE.Object3D): void {
   object.updateWorldMatrix(true, false)
@@ -53,7 +55,7 @@ root.userData.pieces = [0]
 const arm = bone('Arm', model.localToWorld(new THREE.Vector3(0, 1, 0)).toArray(), root)
 arm.userData.pieces = [1]
 const expectedJoints = [root, arm].map((entry) => entry.getWorldPosition(new THREE.Vector3()))
-await skin(model, root)
+await rigged(model, root)
 same(vertices(model), initial, 'transformed root keeps its world-space geometry')
 same([root, arm].map((entry) => entry.getWorldPosition(new THREE.Vector3())), expectedJoints, 'world-space joints are attached in place')
 const localJoints = expectedJoints.map((point) => model.worldToLocal(point.clone()))
@@ -151,43 +153,20 @@ armature.add(marker)
 imported.add(armature)
 const markerPosition = marker.getWorldPosition(new THREE.Vector3())
 const markerMatrix = marker.matrixWorld.clone()
-await skin(imported, [{ name: 'body', position: [0, 0, 0], pieces: [0] }], 16)
+await rigged(imported, [{ name: 'body', position: [0, 0, 0], pieces: [0] }], 16)
 assert.equal(marker.parent, imported, 'imported markers survive armature replacement')
 assert.ok(marker.getWorldPosition(new THREE.Vector3()).distanceTo(markerPosition) < 1e-6)
 assert.ok(marker.matrixWorld.elements.every((value, index) => Math.abs(value - markerMatrix.elements[index]) < 0.001), 'marker orientation and scale stay within export precision')
 
+// Attachments that would need shear are rejected: the model itself, or a child of an old armature.
 const sheared = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
 sheared.rotation.z = Math.PI / 4
 sheared.scale.set(2, 1, 1)
-const unparented = bone('Root', [0, 0, 0])
-unparented.userData.pieces = [0]
-const child = bone('Child', [0, 1, 0], unparented)
-child.userData.pieces = []
-const beforeAttach = [unparented, child].map((entry) => entry.getWorldPosition(new THREE.Vector3()))
-await assert.rejects(skin(sheared, unparented), /bake nonuniform scale before skin/)
-assert.equal(unparented.parent, null, 'unsupported attachment fails before reparenting')
-same([unparented, child].map((entry) => entry.getWorldPosition(new THREE.Vector3())), beforeAttach, 'unsupported attachment leaves joints unchanged')
-assert.equal(sheared.children.length, 1, 'unsupported attachment leaves the model unchanged')
-// Replacing an old armature also reparents retained children; reject shear before replacing any mesh.
-const rerigged = new THREE.Group()
-const originalMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+await assert.rejects(rigged(sheared, [{ name: 'Root', position: [0, 0, 0], pieces: [0] }]), /bake nonuniform scale/)
 const oldBone = new THREE.Bone()
 oldBone.rotation.z = Math.PI / 4
 oldBone.scale.set(2, 1, 1)
-rerigged.add(originalMesh, oldBone)
-const replacement = bone('Root', [0, 0, 0])
-replacement.rotation.z = Math.PI / 4
-replacement.userData.pieces = [0]
-oldBone.add(replacement)
-const replacementChild = bone('Child', [0, 1, 0])
-replacementChild.userData.pieces = []
-replacement.add(replacementChild)
-update(rerigged)
-const originalJoints = [replacement, replacementChild].map((entry) => entry.getWorldPosition(new THREE.Vector3()))
-await assert.rejects(skin(rerigged, replacement), /bake nonuniform scale before skin/)
-assert.equal(replacement.parent, oldBone, 'unsupported rerig attachment preserves armature parenting')
-assert.equal(originalMesh.parent, rerigged, 'unsupported rerig leaves original mesh in place')
-assert.ok(!(originalMesh instanceof THREE.SkinnedMesh))
-same([replacement, replacementChild].map((entry) => entry.getWorldPosition(new THREE.Vector3())), originalJoints, 'unsupported rerig leaves joints unchanged')
-await assert.rejects(skin(replacement, replacement), /container separate from the root bone/)
+oldBone.add(new THREE.Object3D().rotateZ(Math.PI / 4))
+const rerigged = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()), oldBone)
+await assert.rejects(rigged(rerigged, [{ name: 'Root', position: [0, 0, 0], pieces: [0] }]), /bake nonuniform scale/)
 console.log('pose preserves transformed roots, independent clones, native glTF and GLB roundtrips')

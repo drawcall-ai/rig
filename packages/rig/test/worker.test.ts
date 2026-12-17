@@ -13,16 +13,18 @@ const skeleton: SkeletonBone[] = [
   { name: 'tip', parent: 'middle', position: [0, 0.9, 0] },
 ]
 const rigid: SkeletonBone[] = [{ name: 'body', position: [0, 0, 0], pieces: [0] }]
-const expected = await compute(mesh.positions, mesh.indices, skeleton, 32)
-const expectedRigid = await compute(mesh.positions, mesh.indices, rigid, 32)
-const run = (bones = skeleton) => computeWeights(mesh.positions.slice(), mesh.indices.slice(), bones, 32)
+// Fresh per job: the worker takes ownership of the buffers
+const unmasked = () => ({ painted: [], copies: new Uint32Array() })
+const expected = await compute(mesh.positions, mesh.indices, skeleton, 32, unmasked())
+const expectedRigid = await compute(mesh.positions, mesh.indices, rigid, 32, unmasked())
+const run = (bones = skeleton) => computeWeights(mesh.positions.slice(), mesh.indices.slice(), bones, 32, unmasked())
 
 const positions = mesh.positions.slice()
 const indices = mesh.indices.slice()
 let responsive = false
 const timer = setTimeout(() => { responsive = true }, 0)
 try {
-  const pending = computeWeights(positions, indices, skeleton, 32)
+  const pending = computeWeights(positions, indices, skeleton, 32, unmasked())
   assert.equal(positions.byteLength, 0, 'positions transfer to the worker')
   assert.equal(indices.byteLength, 0, 'indices transfer to the worker')
   const [result, rigidResult] = await Promise.all([pending, run(rigid)])
@@ -50,7 +52,7 @@ let worker: ReturnType<typeof createWorker> | undefined
 try {
   await new Promise((resolve, reject) => {
     worker = createWorker({ result: resolve, error: (error) => { errors.push(error); reject(error) } })
-    worker.postMessage({ positions: mesh.positions.slice(), indices: mesh.indices.slice(), skeleton, resolution: 32 }, [])
+    worker.postMessage({ positions: mesh.positions.slice(), indices: mesh.indices.slice(), skeleton, resolution: 32, maskData: unmasked() }, [])
   })
 } finally {
   await worker?.terminate()

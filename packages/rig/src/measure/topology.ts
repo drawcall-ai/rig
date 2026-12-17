@@ -12,27 +12,33 @@ export interface MeshPiece {
   center: Vec3
 }
 
-/** Largest first; indices into this list name pieces in `SkeletonBone.pieces`. */
-export function meshPieces(positions: Float32Array, indices: Uint32Array): MeshPiece[] {
+/**
+ * Largest first; indices into this list name pieces in `SkeletonBone.pieces`. `copies` are vertices a mask's cut
+ * added on top of the model's own; they belong to their piece without counting toward its size, so the order
+ * stays that of the uncut model.
+ */
+export function meshPieces(positions: Float32Array, indices: Uint32Array, copies: ReadonlySet<number> = new Set()): MeshPiece[] {
   const root = connect(positions, indices)
-  const grouped = new Map<number, { vertices: number[]; bounds: Box3; sum: Vector3 }>()
+  const grouped = new Map<number, { vertices: number[]; size: number; bounds: Box3; sum: Vector3 }>()
   const point = new Vector3()
   for (let v = 0; v < root.length; v++) {
-    const piece = grouped.get(root[v]) ?? { vertices: [], bounds: new Box3(), sum: new Vector3() }
+    const piece = grouped.get(root[v]) ?? { vertices: [], size: 0, bounds: new Box3(), sum: new Vector3() }
     grouped.set(root[v], piece)
     piece.vertices.push(v)
+    if (!copies.has(v)) piece.size++
     point.fromArray(positions, v * 3)
     piece.bounds.expandByPoint(point)
     piece.sum.add(point)
   }
-  const pieces = [...grouped.values()].map(({ vertices, bounds, sum }): MeshPiece => ({
-    vertices,
-    min: bounds.min.toArray(),
-    max: bounds.max.toArray(),
-    center: [sum.x / vertices.length, sum.y / vertices.length, sum.z / vertices.length],
-  }))
   // Ties broken by position so the order is stable across runs
-  return pieces.sort((p, q) => q.vertices.length - p.vertices.length || p.min[0] - q.min[0] || p.min[1] - q.min[1] || p.min[2] - q.min[2])
+  return [...grouped.values()]
+    .sort((p, q) => q.size - p.size || p.bounds.min.x - q.bounds.min.x || p.bounds.min.y - q.bounds.min.y || p.bounds.min.z - q.bounds.min.z)
+    .map(({ vertices, bounds, sum }): MeshPiece => ({
+      vertices,
+      min: bounds.min.toArray(),
+      max: bounds.max.toArray(),
+      center: [sum.x / vertices.length, sum.y / vertices.length, sum.z / vertices.length],
+    }))
 }
 
 /** Union-find over triangles and coincident positions: one root vertex per vertex, shared within a piece. */

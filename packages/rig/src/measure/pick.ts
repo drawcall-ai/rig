@@ -27,7 +27,7 @@ export interface Span {
  * The solid under each point of an orthographic view, e.g. pick(scene, { camera: '+y' }, [{ x: 0.3, z: -0.1 }]):
  * one list per point, in order, of every span the line through that point along the camera's axis crosses,
  * nearest the camera first. All points share one voxelization, so a sweep of thousands costs about one call.
- * Measures the scene in its current pose, as section() and skin() do. Spans are measured in whole voxels;
+ * Measures the scene in its current pose, as section() and rigging do. Spans are measured in whole voxels;
  * resolution = voxels along the longest axis (default 128).
  */
 export function pick(object: THREE.Object3D, view: { camera: AxisCamera }, points: Point[], resolution = 128): Span[][] {

@@ -150,6 +150,7 @@ function ringGap(bones: ResolvedBone[], index: number, positions: Float32Array, 
  * Weight that crossed a gap: a bone holding >= 10% on vertices that lie clearly nearer a bone on another branch of
  * the skeleton (a thigh on the other leg, an arm on the chest it touches), reported per bone pair. Overlap along one
  * chain (shin onto its own foot) is normal blending.
+ * Only the body's bones count: a mask's chains blend into each other by design and never compete with the body.
  */
 function findBleed({ bones, lines, positions, skinIndices, skinWeights, pinned }: Outcome): { from: string; onto: string; vertices: number; center: Vec3 }[] {
   const ancestor = (a: number, b: number) => {
@@ -163,13 +164,14 @@ function findBleed({ bones, lines, positions, skinIndices, skinWeights, pinned }
     if (pinned.has(v)) continue
     distanceSq.fill(Infinity)
     for (const line of lines) {
+      if (bones[line.boneIndex].inMask !== undefined) continue
       distanceSq[line.boneIndex] = Math.min(distanceSq[line.boneIndex], segmentDistanceSq(positions, v * 3, line.start, line.end))
     }
     let nearest = 0
     distanceSq.forEach((d, bone) => { if (d < distanceSq[nearest]) nearest = bone })
     for (let k = 0; k < 4; k++) {
       const bone = skinIndices[v * 4 + k]
-      if (skinWeights[v * 4 + k] < 0.1 || bone === nearest || ancestor(bone, nearest) || ancestor(nearest, bone)) continue
+      if (skinWeights[v * 4 + k] < 0.1 || bones[bone].inMask !== undefined || bone === nearest || ancestor(bone, nearest) || ancestor(nearest, bone)) continue
       // Clearly nearer: at least twice as far (4x squared) from the weighted bone as from the nearest one
       if (distanceSq[bone] < 4 * distanceSq[nearest]) continue
       const key = bone * bones.length + nearest

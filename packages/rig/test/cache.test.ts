@@ -1,12 +1,12 @@
 import './offline.js'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial, SkinnedMesh } from 'three'
-import { CachedRigLoader, ModelLoader, type RigRequest, type RigResult, type SkeletonBone } from '../dist/index.js'
+import { CachedRigLoader, ModelLoader, type RigResult, type SkeletonBone } from '../dist/index.js'
 import { digestModel } from '../dist/digest.js'
 import { makeCapsule } from './capsule.js'
 
@@ -92,7 +92,7 @@ try {
   computed.dispose()
   reused.dispose()
 
-  const request: RigRequest = { object: fox, skeleton, resolution: 16 }
+  const request = { object: fox, skeleton, resolution: 16 }
   const loading = new CachedRigLoader().loadAsync(request)
   request.resolution = 0
   await loading.then((result) => result.dispose())
@@ -128,9 +128,14 @@ try {
   await procedural().then((result) => result.dispose())
   await procedural().then((result) => result.dispose())
   assert.equal(jobs, 5, 'a procedural object reuses its weights')
+  // Saved weights stay valid only while their key does; an unmasked rig's key holds no mask fields
+  const branched = [bones[0], { name: 'side', parent: 'body', position: [0.1, 0, 0], pieces: [] }, bones[1]] as const
+  await new CachedRigLoader().loadAsync({ object: capsule, skeleton: branched, resolution: 16 }).then((result) => result.dispose())
+  const entries = await readdir(join(directory, 'public', '_cache', 'entries'))
+  assert.ok(entries.includes('7d38d84b092b6882444ebf17a222d4225e11072953f08ff8086a052138c26fba'), 'the key of an unmasked rig is stable')
   mesh.positions[0] += 0.01
   await procedural().then((result) => result.dispose())
-  assert.equal(jobs, 6, 'a geometry change invalidates')
+  assert.equal(jobs, 7, 'a geometry change invalidates')
   console.log('rig cache hits, independent results, ownership and geometry/settings invalidation ok')
 } finally {
   Worker.prototype.postMessage = post

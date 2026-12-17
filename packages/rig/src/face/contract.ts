@@ -13,7 +13,7 @@ export interface FaceOptions {
   head: string
   /**
    * Creates the teeth, tongue and eyeball to add in place of the packaged ones, written inline in the load like
-   * RigRequest.object. Its meshes are in meters, facing +Z with +Y up and the character's left at +X, under nodes named
+   * its `object`. Its meshes are in meters, facing +Z with +Y up and the character's left at +X, under nodes named
    * `TeethUpper`, `TeethLower` and `Tongue`, made for a mouth 50 mm wide with the origin where the lips meet, and `Eye`,
    * a human eyeball scaled to a unit sphere about the origin gazing +Z, which both eyes use. The face rig scales the
    * teeth to the mouth's width, across and in depth, keeps the tongue at its own size, scales the eyeball to each eye,
@@ -44,7 +44,7 @@ export const LOOK = 0.5
 
 export interface FaceResult {
   /**
-   * The face's morph targets, the 52 ARKit blendshapes, on each mesh RigRequest.face adds that they move, with any
+   * The face's morph targets, the 52 ARKit blendshapes, on each mesh the load's `face` adds that they move, with any
    * other morph targets of FaceOptions.parts. The `eyeLook` shapes also turn the eyeballs (LOOK gives the angle).
    */
   shapes: string[]

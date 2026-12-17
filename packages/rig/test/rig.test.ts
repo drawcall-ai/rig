@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
-import { bone, pick, pieces, section, skin } from '../dist/index.js'
+import { pick, pieces, section } from '../dist/index.js'
+import { bone } from '../dist/bone.js'
+import { rigged } from './rigged.js'
 import { gather } from '../dist/measure/soup.js'
 import { solid } from '../dist/measure/solid.js'
 import { pose } from '../dist/pose.js'
@@ -30,7 +32,7 @@ import { makeCapsule } from './capsule.js'
   parent.add(model.add(mesh))
   const root = bone('rigid', [0, 0, 0])
   root.userData.pieces = [0]
-  await skin(model, root, 16)
+  await rigged(model, root, 16)
   model.position.x = 10
   assert.deepEqual(pieces(model)[0].center, [10, 0, 0])
   parent.position.x = 20
@@ -71,7 +73,7 @@ import { makeCapsule } from './capsule.js'
   const prop = bone('prop', [2, 2, 0], leftLow)
   prop.userData.pieces = [pieces(scene).find((p) => p.center[0] > 0)?.index]
 
-  const report = await skin(scene, leftLow, 64)
+  const report = await rigged(scene, leftLow, 64)
   assert.deepEqual(report.warnings, [])
   const byName = new Map(report.bones.map((b) => [b.name, b]))
   assert.equal(byName.get('leftHigh_end')?.vertices, 0, 'end bones get no weights')
@@ -179,24 +181,23 @@ import { makeCapsule } from './capsule.js'
     bone('end', [0, 3.95, 0], bone('top', [0, 1.3, 0], bone('mid', [0, midY, 0], root)))
     return root
   }
-  const stuck = await skin(tube(), rig(1.1), 64)
+  const stuck = await rigged(tube(), rig(1.1), 64)
   const hint = stuck.warnings.find((w) => w.startsWith('bone "mid"'))?.match(/between its joint and "top"'s.*With its joint at about \[([^\]]+)\]/)
   assert.ok(hint, `warning suggests a position: ${stuck.warnings}`)
   const suggested = Number(hint[1].split(',')[1])
-  const fixed = await skin(tube(), rig(suggested), 64)
+  const fixed = await rigged(tube(), rig(suggested), 64)
   assert.deepEqual(fixed.warnings, [], 'following the suggestion clears the warning')
   assert.ok(fixed.closed, 'welded across its UV seam, the capped cylinder is closed')
   // On a coarse grid a bone without vertices and without a ring gap gets the grouped warning with sizes in voxels
-  const coarse = await skin(tube(), rig(1.1), 16)
+  const coarse = await rigged(tube(), rig(1.1), 16)
   assert.ok(
     coarse.warnings.some((w) => /^"root" get no vertices of their own at resolution 16 .*: their parts are about \d+ voxels thick/.test(w)),
     `grouped warning: ${coarse.warnings}`,
   )
 
-  await assert.rejects(Reflect.apply(skin, undefined, [tube(), rig(1.1), { resolution: 64 }]), /resolution must be a positive integer, e.g. skin\(scene, root, 256\)/)
   assert.throws(() => section(tube(), [{ y: 2 }], 0.5), /resolution must be a positive integer/)
 
-  // Removing an old armature keeps what hangs off it: a marker, and the new root attached under an old bone
+  // Replacing an old armature keeps what hangs off it in place
   const rerigged = tube()
   const oldBone = new THREE.Bone()
   oldBone.position.set(0, 1, 0)
@@ -206,35 +207,30 @@ import { makeCapsule } from './capsule.js'
   rerigged.add(oldBone)
   rerigged.updateMatrixWorld(true)
   const newRoot = rig(suggested)
-  oldBone.attach(newRoot)
-  await skin(rerigged, newRoot, 64)
+  await rigged(rerigged, newRoot, 64)
   assert.equal(oldBone.parent, null, 'old bone removed')
-  assert.ok(marker.parent === rerigged && newRoot.parent === rerigged, 'its other children kept')
+  assert.ok(marker.parent === rerigged && newRoot.parent === rerigged, 'its other children kept beside the new root')
   assert.ok(marker.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(0, 2, 0)) < 1e-9, 'in place')
 
-  assert.throws(() => pose(tube(), { rotations: {} }), /posing needs a skinned scene/)
+  assert.throws(() => pose(tube(), { rotations: {} }), /posing needs a rigged scene/)
 
-  // Rotations apply on top of a bone's bind rotation (here turned about its own segment), under a scaled
-  // armature node: the bind pose puts every joint back where it was bound
+  // Rotations apply in each bone's bind frame (the root's is turned by its turned model), and the bind pose puts
+  // every joint back where it was bound
   const turned = tube()
+  turned.rotation.y = 0.5
   const root = rig(suggested)
+  await rigged(turned, root, 64)
   const top = root.getObjectByName('top')
   assert.ok(top)
-  top.rotation.set(0, 0.5, 0)
-  const armature = new THREE.Group()
-  armature.scale.setScalar(2)
-  turned.add(armature)
-  turned.updateMatrixWorld(true)
-  armature.attach(root)
-  await skin(turned, root, 64)
   const joints = () => ['root', 'mid', 'top', 'end'].map((name) => turned.getObjectByName(name)?.getWorldPosition(new THREE.Vector3()) ?? new THREE.Vector3(NaN))
   const bound = joints()
   pose(turned, {})
   joints().forEach((joint, i) => assert.ok(joint.distanceTo(bound[i]) < 1e-6, `joint ${i} at its bind position`))
-  const bind = top.quaternion.clone()
-  pose(turned, { rotations: { top: [0.3, 0, 0] } })
+  const bind = root.quaternion.clone()
+  assert.ok(bind.angleTo(new THREE.Quaternion()) > 0.4, 'the root binds turned')
+  pose(turned, { rotations: { root: [0.3, 0, 0] } })
   const expected = bind.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, 0, 0)))
-  assert.ok(top.quaternion.angleTo(expected) < 1e-6, 'rotation in the bind frame')
+  assert.ok(root.quaternion.angleTo(expected) < 1e-6, 'rotation in the bind frame')
   const target = new THREE.Vector3(2, 2, 3)
   pose(turned, { rotations: { root: [0, 0.3, 0] }, targets: { top: target.toArray() } })
   const end = turned.getObjectByName('end')
@@ -300,7 +296,7 @@ import { makeCapsule } from './capsule.js'
   const arm = bone('arm', [2, 0, 0], root)
   arm.userData.pieces = [1]
   // This grid would be impossible to allocate: explicit rigid assignments bypass voxelization.
-  const report = await skin(scene, root, 1_000_000)
+  const report = await rigged(scene, root, 1_000_000)
   assert.deepEqual(report.warnings, [])
   assert.deepEqual(report.bones.map(({ name, inside, vertices, weighted }) => ({ name, inside, vertices, weighted })), [
     { name: 'body', inside: 0, vertices: 24, weighted: 24 },
@@ -328,12 +324,12 @@ import { makeCapsule } from './capsule.js'
 
   const incomplete = bone('body', [0, 0, 0])
   incomplete.userData.pieces = [0]
-  await assert.rejects(skin(model(), incomplete), /rigid skeleton leaves 24 vertices unassigned; assign every model piece/)
-  await assert.rejects(skin(model(), bone('body', [0, 0, 0])), /no deforming bone or rigid piece assignments/)
+  await assert.rejects(rigged(model(), incomplete), /rigid skeleton leaves 24 vertices unassigned; assign every model piece/)
+  await assert.rejects(rigged(model(), bone('body', [0, 0, 0])), /no deforming bone or rigid piece assignments/)
   const duplicate = bone('body', [0, 0, 0])
   duplicate.userData.pieces = [0, 1]
   bone('arm', [2, 0, 0], duplicate).userData.pieces = [1]
-  await assert.rejects(skin(model(), duplicate), /piece 1 is assigned to both "body" and "arm"/)
+  await assert.rejects(rigged(model(), duplicate), /piece 1 is assigned to both "body" and "arm"/)
   console.log('fully rigid rigs bind all pieces without voxelization and reject unassigned geometry')
 }
 
@@ -344,7 +340,7 @@ import { makeCapsule } from './capsule.js'
   geometry.setAttribute('position', new THREE.BufferAttribute(capsule.positions, 3))
   geometry.setIndex(new THREE.BufferAttribute(capsule.indices, 1))
   const model = new THREE.Group().add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial()))
-  await skin(model, [
+  await rigged(model, [
     { name: 'low', position: [0, -0.9, 0] },
     { name: 'high', parent: 'low', position: [0, 0, 0] },
     { name: 'tip', parent: 'high', position: [0, 0.9, 0] },
@@ -378,6 +374,5 @@ import { makeCapsule } from './capsule.js'
   console.log('solid ok')
 }
 
-await assert.rejects(skin(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()), bone('Root', [0, 0, 0])), /skin\(\) needs a container/)
 
 console.log('rig.test.ts passed')

@@ -1,6 +1,6 @@
 # @drawcall/rig
 
-Three.js rigging runtime for browsers and Node.js. Rig a glTF model or procedural object from a serialized skeleton with cached skin weights, or measure and skin an existing Three.js object.
+Three.js rigging runtime for browsers and Node.js. Rig a glTF model or procedural object from a serialized skeleton with cached skin weights, and measure models to place its joints.
 
 ```ts
 import { CachedRigLoader } from '@drawcall/rig'

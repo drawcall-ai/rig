@@ -10,6 +10,7 @@ import { segmentDistanceSq, type Vec3 } from '../vec3.js'
 import { boneLength, boneLines, resolveSkeleton, type ResolvedBone, type SkeletonBone } from './skeleton.js'
 import { solve, type BoneLine } from './solve.js'
 import { skinWarnings } from './warnings.js'
+import type { MaskData, Painted } from './mask.js'
 
 export interface BoneReport {
   name: string
@@ -40,7 +41,7 @@ export interface SkinReport {
   volume: number | null
 }
 
-/** What a solve gives skin(): weight slots index the skeleton's bones, four per vertex. */
+/** What a solve gives the binding: weight slots index the skeleton's bones, four per vertex. */
 export interface SkinSolution {
   skinIndices: Uint16Array<ArrayBuffer>
   skinWeights: Float32Array<ArrayBuffer>
@@ -49,40 +50,118 @@ export interface SkinSolution {
 
 /**
  * Skin weights for a triangle soup in world space. Explicit pieces bind rigidly; deforming segments use voxel
- * weights, so a fully rigid skeleton needs no voxelization. Weight slots index `skeleton`.
+ * weights, so a fully rigid skeleton needs no voxelization. Each painted mask is solved against its chains and their
+ * anchors only, the body against the unmasked bones, and every vertex blends them by its mask values. Weight slots
+ * index `skeleton`.
  */
 export async function computeWeights(
   positions: Float32Array,
   indices: Uint32Array,
   skeleton: readonly SkeletonBone[],
   resolution: number,
+  { painted, copies }: MaskData,
 ): Promise<SkinSolution> {
   const bones = resolveSkeleton(skeleton)
   const { closed, volume } = solid(positions, indices)
   const lines = boneLines(bones)
   const count = positions.length / 3
-  const voxels = lines.length ? computeVoxelVolume(positions, indices, resolution) : undefined
-  const { skinIndices, skinWeights } = voxels ? await solve(positions, voxels, lines)
-    : { skinIndices: new Uint16Array(count * 4), skinWeights: new Float32Array(count * 4) }
-  // Pieces first: their vertices are settled and must not count as unreached or bleeding
-  const pinned = bindPieces(bones, positions, indices, skinIndices, skinWeights)
-  if (!voxels) {
+  const owners = pieceOwners(bones, positions, indices, new Set(copies))
+  const pinned = new Set(owners.keys())
+  if (!lines.length) {
     if (pinned.size !== count) {
       throw new Error(`rigid skeleton leaves ${count - pinned.size} vertices unassigned; assign every model piece to a bone or add a deforming segment`)
     }
+    const skinIndices = new Uint16Array(count * 4)
+    const skinWeights = new Float32Array(count * 4)
+    bindPieces(owners, skinIndices, skinWeights)
     return { skinIndices, skinWeights, report: { warnings: [], bones: boneReports(bones, positions, skinIndices, skinWeights), closed, volume } }
   }
-  const unreached = bindUnreached(positions, skinIndices, skinWeights, lines)
+  const voxels = computeVoxelVolume(positions, indices, resolution)
+  const unreached = new Set<number>()
+  // Vertices no line of a solve reached go to its nearest line; pieces are settled and do not count
+  const solveFor = async (own: BoneLine[], factor?: Float32Array) => {
+    const solved = await solve(positions, voxels, own)
+    bindUnreached(positions, solved.skinIndices, solved.skinWeights, own, (v) => !owners.has(v) && (factor ? factor[v] > 0 : true), unreached)
+    return solved
+  }
+  const { skinIndices, skinWeights } = painted.length === 0 ? await solveFor(lines) : blend(count, await maskedParts(bones, lines, painted, solveFor))
+  bindPieces(owners, skinIndices, skinWeights)
   const reports = boneReports(bones, positions, skinIndices, skinWeights, voxels)
-  const warnings = skinWarnings({ bones, lines, positions, volume: voxels, resolution, skinIndices, skinWeights, reports, pinned, unreached })
+  const warnings = skinWarnings({ bones, lines, positions, volume: voxels, resolution, skinIndices, skinWeights, reports, pinned, unreached: unreached.size })
   return { skinIndices, skinWeights, report: { warnings, bones: reports, closed, volume } }
 }
 
-/** Vertices with all-zero weights get weight 1 on the nearest bone line. */
-function bindUnreached(positions: Float32Array, indices: Uint16Array, weights: Float32Array, lines: BoneLine[]): number {
-  let count = 0
+interface Part {
+  skinIndices: Uint16Array
+  skinWeights: Float32Array
+  /** How much of each vertex this solve skins. */
+  factor: Float32Array
+}
+
+/**
+ * Each mask solved with its chains plus their anchors, and the body with the unmasked bones: mask values weigh
+ * their solves, and the body gets what they leave (nothing where they sum past 1; blending normalizes the rest).
+ */
+async function maskedParts(
+  bones: ResolvedBone[],
+  lines: BoneLine[],
+  masks: readonly Painted[],
+  solveFor: (lines: BoneLine[], factor: Float32Array) => Promise<{ skinIndices: Uint16Array; skinWeights: Float32Array }>,
+): Promise<Part[]> {
+  const count = masks[0].values.length
+  const total = new Float32Array(count)
+  for (const mask of masks) for (let v = 0; v < count; v++) total[v] += mask.values[v]
+  const body = total.map((sum) => Math.max(0, 1 - sum))
+  const parts: Part[] = []
+  for (const { name, values: factor } of masks) {
+    if (!factor.some((value) => value > 0)) continue
+    const anchors = new Set(bones.flatMap((bone) => (bone.inMask === name && bones[bone.parentIndex].inMask !== name ? [bone.parentIndex] : [])))
+    const own = lines.filter((line) => bones[line.boneIndex].inMask === name || anchors.has(line.boneIndex))
+    parts.push({ ...(await solveFor(own, factor)), factor })
+  }
+  if (body.some((value) => value > 0)) {
+    const unmasked = lines.filter((line) => bones[line.boneIndex].inMask === undefined)
+    if (unmasked.length === 0) throw new Error('masks leave vertices to the body, but every deforming bone is masked')
+    parts.push({ ...(await solveFor(unmasked, body)), factor: body })
+  }
+  return parts
+}
+
+/** Sums weighted solves per vertex and keeps the four largest influences, normalized. */
+function blend(count: number, parts: Part[]) {
+  const skinIndices = new Uint16Array(count * 4)
+  const skinWeights = new Float32Array(count * 4)
+  const sums = new Map<number, number>()
+  for (let v = 0; v < count; v++) {
+    sums.clear()
+    for (const { skinIndices: ids, skinWeights: values, factor } of parts) {
+      if (!(factor[v] > 0)) continue
+      for (let k = 0; k < 4; k++) {
+        const weight = values[v * 4 + k] * factor[v]
+        if (weight > 0) sums.set(ids[v * 4 + k], (sums.get(ids[v * 4 + k]) ?? 0) + weight)
+      }
+    }
+    const top = [...sums].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 4)
+    const total = top.reduce((sum, [, weight]) => sum + weight, 0)
+    top.forEach(([bone, weight], k) => {
+      skinIndices[v * 4 + k] = bone
+      skinWeights[v * 4 + k] = weight / total
+    })
+  }
+  return { skinIndices, skinWeights }
+}
+
+/** Vertices `include` selects that have all-zero weights get weight 1 on the nearest bone line, and join `bound`. */
+function bindUnreached(
+  positions: Float32Array,
+  indices: Uint16Array,
+  weights: Float32Array,
+  lines: BoneLine[],
+  include: (v: number) => boolean,
+  bound: Set<number>,
+): void {
   for (let v = 0; v < positions.length / 3; v++) {
-    if (weights[v * 4] > 0) continue
+    if (weights[v * 4] > 0 || !include(v)) continue
     let best = Infinity
     for (const line of lines) {
       const d = segmentDistanceSq(positions, v * 3, line.start, line.end)
@@ -92,32 +171,35 @@ function bindUnreached(positions: Float32Array, indices: Uint16Array, weights: F
       }
     }
     weights[v * 4] = 1
-    count++
+    bound.add(v)
   }
-  return count
 }
 
-/** Bones with `pieces` get those separate mesh pieces 100%. Returns the vertices bound this way. */
-function bindPieces(bones: ResolvedBone[], positions: Float32Array, indices: Uint32Array, skinIndices: Uint16Array, skinWeights: Float32Array): Set<number> {
-  const pinned = new Set<number>()
-  if (!bones.some((bone) => bone.pieces?.length)) return pinned
-  const pieces = meshPieces(positions, indices)
-  const owners = new Map<number, string>()
+/** The bone each vertex of a piece in `SkeletonBone.pieces` is pinned to. */
+function pieceOwners(bones: ResolvedBone[], positions: Float32Array, indices: Uint32Array, copies: ReadonlySet<number>): Map<number, number> {
+  const owners = new Map<number, number>()
+  if (!bones.some((bone) => bone.pieces?.length)) return owners
+  const pieces = meshPieces(positions, indices, copies)
+  const assigned = new Map<number, string>()
   bones.forEach((bone, b) => {
     for (const index of bone.pieces ?? []) {
-      const owner = owners.get(index)
+      const owner = assigned.get(index)
       if (owner !== undefined) throw new Error(`piece ${index} is assigned to both "${owner}" and "${bone.name}"; assign each piece to only one bone`)
       const piece = pieces[index]
       if (!piece) throw new Error(`bone "${bone.name}" names piece ${index}, but the model has ${pieces.length} pieces (0..${pieces.length - 1})`)
-      owners.set(index, bone.name)
-      for (const v of piece.vertices) {
-        pinned.add(v)
-        skinIndices.fill(0, v * 4, v * 4 + 4).fill(b, v * 4, v * 4 + 1)
-        skinWeights.fill(0, v * 4, v * 4 + 4).fill(1, v * 4, v * 4 + 1)
-      }
+      assigned.set(index, bone.name)
+      for (const v of piece.vertices) owners.set(v, b)
     }
   })
-  return pinned
+  return owners
+}
+
+/** Pinned vertices get their bone 100%. */
+function bindPieces(owners: Map<number, number>, skinIndices: Uint16Array, skinWeights: Float32Array): void {
+  for (const [v, bone] of owners) {
+    skinIndices.fill(0, v * 4, v * 4 + 4).fill(bone, v * 4, v * 4 + 1)
+    skinWeights.fill(0, v * 4, v * 4 + 4).fill(1, v * 4, v * 4 + 1)
+  }
 }
 
 function boneReports(bones: ResolvedBone[], positions: Float32Array, skinIndices: Uint16Array, skinWeights: Float32Array, voxels?: VoxelVolume): BoneReport[] {
