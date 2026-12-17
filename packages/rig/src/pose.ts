@@ -23,7 +23,7 @@ export function pose(object: THREE.Object3D, { rotations, targets }: Pose): void
   const skeletons = new Set<THREE.Skeleton>()
   object.traverse((node) => node instanceof THREE.SkinnedMesh && skeletons.add(node.skeleton))
   if (skeletons.size === 0) {
-    if (rotations || targets) throw new Error('posing needs a skinned scene; call skin() first')
+    if (rotations || targets) throw new Error('posing needs a rigged scene, such as CachedRigLoader returns')
     return
   }
   const inSkeleton = new Set([...skeletons].flatMap((skeleton) => skeleton.bones))

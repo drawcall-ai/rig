@@ -38,11 +38,10 @@ import { boneTree } from '../src/bone.js'
   ]), /cycle/)
 }
 
-// A misspelled parent fails to type-check. The @ts-expect-error line is enforced by `pnpm typecheck`.
+// A misspelled parent fails
 {
   assert.throws(() => boneTree([
     { name: 'hips', position: [0, 1, 0] },
-    // @ts-expect-error: parent typo
     { name: 'spine', parent: 'hip', position: [0, 1.2, 0] },
   ]), /unknown parent "hip"/)
 }

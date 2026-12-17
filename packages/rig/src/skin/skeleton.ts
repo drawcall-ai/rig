@@ -7,14 +7,11 @@
 import { distance, type Vec3 } from '../vec3.js'
 import { MAX_BONES, type BoneLine } from './solve.js'
 
-/**
- * One bone of a skeleton. `Name` is the union of the skeleton's bone names: write the skeleton `as const`
- * (or pass it straight to skin()) to keep them, so a parent naming no bone of the skeleton is a type error.
- */
-export interface SkeletonBone<Name extends string = string> {
-  readonly name: Name
+/** One bone of a skeleton. */
+export interface SkeletonBone {
+  readonly name: string
   /** Name of the parent bone; omit for a root. */
-  readonly parent?: NoInfer<Name>
+  readonly parent?: string
   /** Absolute joint position, including children. CachedRigLoader interprets it in world space. */
   readonly position: Vec3
   /**
@@ -24,6 +21,12 @@ export interface SkeletonBone<Name extends string = string> {
    * A fully rigid skeleton needs assignments covering every model piece; it needs no end bones.
    */
   readonly pieces?: readonly number[]
+  /**
+   * Starts a chain that deforms only the vertices painted into this mask (see the loader's `mask`), such as
+   * skirt bones. Descendants inherit it. The chain's parent is its anchor: painted vertices blend between it
+   * and the chain, and every other vertex ignores the chain.
+   */
+  readonly mask?: string
 }
 
 export interface ResolvedBone extends SkeletonBone {
@@ -33,6 +36,8 @@ export interface ResolvedBone extends SkeletonBone {
   tail: Vec3
   /** Attracts weights along its segment; false for end bones and bones with pieces. */
   deform: boolean
+  /** Own or inherited mask; undefined for the body. */
+  inMask: string | undefined
 }
 
 /** Validates the bones and resolves parents, children, segment ends and which bones deform. */
@@ -72,7 +77,20 @@ export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] 
     children: children[i],
     tail: children[i].length ? bones[children[i][0]].position : bone.position,
     deform: children[i].length > 0 && bone.pieces === undefined,
+    inMask: undefined,
   }))
+  for (const [i, bone] of resolved.entries()) {
+    if (bone.mask === '') throw new Error(`bone "${bone.name}" has an empty mask name`)
+    if (bone.mask !== undefined && bone.parentIndex < 0) {
+      throw new Error(`bone "${bone.name}" starts mask "${bone.mask}" but has no parent to anchor it`)
+    }
+    for (let j = i; j >= 0 && bone.inMask === undefined; j = resolved[j].parentIndex) bone.inMask = resolved[j].mask
+  }
+  for (const name of new Set(resolved.map((bone) => bone.inMask))) {
+    if (name !== undefined && !resolved.some((bone) => bone.inMask === name && bone.deform)) {
+      throw new Error(`mask "${name}" has no deforming bone; end its chains with child joints`)
+    }
+  }
   if (!resolved.some((bone) => bone.deform || bone.pieces?.length)) {
     throw new Error('skeleton has no deforming bone or rigid piece assignments; add a child joint to a deforming bone or assign model pieces to bones')
   }

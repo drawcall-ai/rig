@@ -1,4 +1,4 @@
-/** The meshes of a scene as one world-space triangle soup: what section, pick, pieces and skin measure. */
+/** The meshes of a scene as one world-space triangle soup: what section, pick, pieces and rigging measure. */
 
 import * as THREE from 'three'
 
@@ -6,6 +6,8 @@ export interface Soup {
   meshes: THREE.Mesh[]
   /** First vertex of each mesh in `positions`. */
   offsets: number[]
+  /** First triangle of each mesh in `indices`, then the triangle count. */
+  triangles: number[]
   positions: Float32Array<ArrayBuffer>
   indices: Uint32Array<ArrayBuffer>
 }
@@ -25,8 +27,10 @@ export function gather(object: THREE.Object3D): Soup {
   }
   const positions = new Float32Array(total * 3)
   const indices: number[] = []
+  const triangles: number[] = []
   const v = new THREE.Vector3()
   meshes.forEach((mesh, m) => {
+    triangles.push(indices.length / 3)
     const position = mesh.geometry.getAttribute('position')
     for (let i = 0; i < position.count; i++) {
       posed(mesh, i, v).applyMatrix4(mesh.matrixWorld).toArray(positions, (offsets[m] + i) * 3)
@@ -39,7 +43,8 @@ export function gather(object: THREE.Object3D): Soup {
       indices.push(offsets[m] + (index ? index.getX(corner) : corner))
     }
   })
-  return { meshes, offsets, positions, indices: new Uint32Array(indices) }
+  triangles.push(indices.length / 3)
+  return { meshes, offsets, triangles, positions, indices: new Uint32Array(indices) }
 }
 
 /** Vertex `i` of `mesh` in its local coordinates, skinned meshes in their current pose (bones' world matrices updated). */

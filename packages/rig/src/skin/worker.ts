@@ -1,12 +1,14 @@
 import { createWorker } from '#worker'
 import type { SkeletonBone } from './skeleton.js'
 import type { SkinSolution } from './weights.js'
+import type { MaskData } from './mask.js'
 
 export interface Job {
   positions: Float32Array<ArrayBuffer>
   indices: Uint32Array<ArrayBuffer>
   skeleton: readonly SkeletonBone[]
   resolution: number
+  maskData: MaskData
 }
 
 export interface Callbacks<T> {
@@ -27,12 +29,14 @@ export async function computeWeights(
   indices: Uint32Array<ArrayBuffer>,
   skeleton: readonly SkeletonBone[],
   resolution: number,
+  maskData: MaskData,
 ): Promise<SkinSolution> {
   let worker: WorkerHandle<Job> | undefined
   try {
     return await new Promise<SkinSolution>((resolve, reject) => {
       worker = createWorker({ result: resolve, error: reject })
-      worker.postMessage({ positions, indices, skeleton, resolution }, [positions.buffer, indices.buffer])
+      const buffers = [positions.buffer, indices.buffer, maskData.copies.buffer, ...maskData.painted.map((mask) => mask.values.buffer)]
+      worker.postMessage({ positions, indices, skeleton, resolution, maskData }, buffers)
     })
   } finally {
     await worker?.terminate()
