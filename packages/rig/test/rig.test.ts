@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { bone, pick, pieces, section, skin } from '../dist/index.js'
 import { gather } from '../dist/measure/soup.js'
 import { solid } from '../dist/measure/solid.js'
@@ -120,6 +121,35 @@ import { makeCapsule } from './capsule.js'
   assert.equal(geometryDisposals, 2, 'diagnostic geometries disposed exactly once')
   assert.ok(clones.every((clone) => clone.geometry === sharedGeometry))
   assert.equal(sharedGeometry.getAttribute('color'), originalColors, 'shared colors restored')
+
+  // Sweep a transformed sleeve through a half turn, including a change of quaternion sign.
+  const copy = clone(scene)
+  const joint = copy.getObjectByName('leftHigh')
+  const sleeve = copy.children.find((node) => node instanceof THREE.SkinnedMesh)
+  assert.ok(joint instanceof THREE.Bone && sleeve instanceof THREE.SkinnedMesh)
+  const barrel = Array.from({ length: capsule.positions.length / 3 }, (_, v) => v)
+    .filter((v) => Math.abs(capsule.positions[v * 3 + 1]) < 0.6)
+  let previous: THREE.Vector3[] = []
+  for (const degrees of [179, 180, -179]) {
+    joint.rotation.y = degrees * Math.PI / 180
+    copy.updateMatrixWorld(true)
+    const points = barrel.map((v) => sleeve.getVertexPosition(v, new THREE.Vector3()))
+    points.forEach((point, i) => {
+      const radius = Math.hypot(point.x + 2, point.z)
+      assert.ok(radius > 0.5 && radius < 0.601, `twisted sleeve radius ${radius} at ${degrees}°`)
+      if (previous.length) assert.ok(point.distanceTo(previous[i]) < 0.012, 'continuous across 180°')
+    })
+    previous = points
+  }
+  // Complete the turn without resetting the rig. The sleeve must unwind on its own.
+  for (const degrees of [-135, -90, -45, 0]) {
+    joint.rotation.y = degrees * Math.PI / 180
+    copy.updateMatrixWorld(true)
+  }
+  for (const v of barrel) {
+    const rest = skinned[0].getVertexPosition(v, new THREE.Vector3())
+    assert.ok(sleeve.getVertexPosition(v, new THREE.Vector3()).distanceTo(rest) < 1e-5)
+  }
 
   console.log('capsule scene ok')
 }

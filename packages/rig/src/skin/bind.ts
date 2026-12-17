@@ -8,6 +8,7 @@ import { boneTree } from '../bone.js'
 import type { SkinReport } from './weights.js'
 import { computeWeights } from './worker.js'
 import { assertTRS } from './rest.js'
+import { distributeTwist, Twist } from './twist.js'
 
 /**
  * Binds every mesh under a container `object` (such as a Scene or Group) to a skeleton: the bone tree under a root
@@ -41,7 +42,7 @@ export async function bind(
   object.updateMatrixWorld(true)
   root.updateWorldMatrix(true, true)
   const bones: THREE.Bone[] = []
-  root.traverse((node) => node instanceof THREE.Bone && bones.push(node))
+  root.traverse((node) => node instanceof THREE.Bone && !(node instanceof Twist) && bones.push(node))
   const newBones = new Set<THREE.Object3D>(bones)
   const oldBones: THREE.Bone[] = []
   object.traverse((node) => node instanceof THREE.Bone && !newBones.has(node) && oldBones.push(node))
@@ -102,6 +103,7 @@ export async function bind(
       if (!newBones.has(node) && names.has(node.name)) node.name = `${node.name}_source`
     })
     bones.forEach((bone, index) => { bone.userData.rigBindMatrix = rest[index] })
+    distributeTwist(three, prepared.map(({ bound }) => bound))
     return { report, skeleton: three }
   } finally {
     for (const geometry of pending) geometry.dispose()
