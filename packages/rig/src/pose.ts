@@ -56,7 +56,6 @@ export function pose(object: THREE.Object3D, { rotations, targets }: Pose): void
       if (bone.parent) bone.matrix.premultiply(bone.parent.matrixWorld.clone().invert())
     }
     bone.matrix.decompose(bone.position, bone.quaternion, bone.scale)
-    for (const child of bone.children) if (child instanceof Twist) child.angle = 0
     bone.updateMatrixWorld(true)
     if (!local) saveRest(bone)
   }

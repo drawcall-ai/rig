@@ -1,38 +1,46 @@
-import { Bone, Quaternion, Vector3, type Skeleton, type SkinnedMesh } from 'three'
+import { Bone, MathUtils, Quaternion, Vector3, type Skeleton, type SkinnedMesh } from 'three'
 
 // Four intervals keep neighboring rotations within 45° at a half turn.
 const steps = 4
-const turn = 2 * Math.PI
+const relative = new Quaternion()
 
-/** A skin-only child cancels the portion of its parent's roll still to come along the segment. */
+/** A skin-only child cancels the portion of its parent's twist still to come along the segment. */
 export class Twist extends Bone {
   axis = new Vector3()
   inverseRest = new Quaternion()
   fraction = 0
-  angle = 0
+  private direction = 0
 
   override copy(source: this, recursive?: boolean): this {
     super.copy(source, recursive)
     this.axis.copy(source.axis)
     this.inverseRest.copy(source.inverseRest)
     this.fraction = source.fraction
-    this.angle = source.angle
+    this.direction = source.direction
     return this
   }
 
   override updateMatrix(): void {
     if (this.parent) {
-      const q = this.quaternion.multiplyQuaternions(this.inverseRest, this.parent.quaternion)
+      const q = relative.multiplyQuaternions(this.inverseRest, this.parent.quaternion)
       const projection = q.x * this.axis.x + q.y * this.axis.y + q.z * this.axis.z
-      // At a 180° swing the roll is undefined. Otherwise take the nearest equivalent
-      // angle so crossing 180° of roll or negating the quaternion cannot reverse the sleeve.
+      // A pure half-turn swing has no defined twist.
       if (projection * projection + q.w * q.w > 1e-12) {
-        const angle = 2 * Math.atan2(projection, q.w)
-        this.angle = angle + turn * Math.round((this.angle - angle) / turn)
+        const angle = Math.atan2(2 * projection * q.w, q.w * q.w - projection * projection)
+        this.quaternion.setFromAxisAngle(this.axis, -this.twist(angle) * this.fraction)
       }
-      this.quaternion.setFromAxisAngle(this.axis, -this.angle * this.fraction)
     }
     super.updateMatrix()
+  }
+
+  // Keep the approach direction through a half turn. Beyond it, ease back to the
+  // principal angle by the next quarter turn so repeated circles cannot wind up the skin.
+  private twist(angle: number): number {
+    const magnitude = Math.abs(angle)
+    if (magnitude <= Math.PI / 2) this.direction = 0
+    else if (!this.direction) this.direction = Math.sign(angle)
+    if (!this.direction || this.direction === Math.sign(angle)) return angle
+    return angle + this.direction * 2 * Math.PI * MathUtils.smoothstep(magnitude, Math.PI / 2, Math.PI)
   }
 }
 
@@ -56,13 +64,13 @@ function blendedBones(skeleton: Skeleton, meshes: SkinnedMesh[]) {
 
 interface Segment {
   axis: Vector3
-  samples: number[]
+  twists: number[]
 }
 
-function samplesFor(skeleton: Skeleton, index: number): Segment | undefined {
+function twistsFor(skeleton: Skeleton, index: number): Segment | undefined {
   const { bones, boneInverses } = skeleton
   const bone = bones[index]
-  const children = bone.children.filter(child => child instanceof Bone)
+  const children = bone.children.filter((child) => child instanceof Bone)
   if (children.length !== 1 || !(bone.parent instanceof Bone)) return
   const inverse = boneInverses[index]
   const end = boneInverses[bones.indexOf(children[0])]
@@ -72,27 +80,27 @@ function samplesFor(skeleton: Skeleton, index: number): Segment | undefined {
   const rotation = new Quaternion()
   parent.clone().multiply(inverse.clone().invert()).decompose(new Vector3(), rotation, new Vector3())
   rotation.invert()
-  const samples = []
+  const twists = []
   for (let i = 0; i < steps; i++) {
-    const sample = new Twist()
-    sample.axis.copy(axis).normalize()
-    sample.inverseRest.copy(rotation)
-    sample.fraction = 1 - i / steps
-    bone.add(sample)
-    sample.updateMatrixWorld(true)
-    samples.push(bones.length)
-    bones.push(sample)
+    const twist = new Twist()
+    twist.axis.copy(axis).normalize()
+    twist.inverseRest.copy(rotation)
+    twist.fraction = 1 - i / steps
+    bone.add(twist)
+    twist.updateMatrixWorld(true)
+    twists.push(bones.length)
+    bones.push(twist)
     boneInverses.push(inverse.clone())
   }
-  samples.push(index)
-  return { axis: axis.multiplyScalar(steps / axis.lengthSq()), samples }
+  twists.push(index)
+  return { axis: axis.multiplyScalar(steps / axis.lengthSq()), twists }
 }
 
 /** Spread axial rotation over single-child segments that blend with their parent. */
 export function distributeTwist(skeleton: Skeleton, meshes: SkinnedMesh[]): void {
   const segments = new Map<number, Segment>()
   for (const index of blendedBones(skeleton, meshes)) {
-    const segment = samplesFor(skeleton, index)
+    const segment = twistsFor(skeleton, index)
     if (segment) segments.set(index, segment)
   }
   if (!segments.size) return
@@ -116,10 +124,10 @@ function splitWeights({ geometry, bindMatrix, skeleton }: SkinnedMesh, segments:
       const t = Math.max(0, Math.min(steps, point.dot(segment.axis)))
       // Keep every original influence. Only split a weight when a slot is free.
       const lower = free === 4 ? Math.round(t) : Math.floor(t)
-      skinIndex.setComponent(v, slot, segment.samples[lower])
+      skinIndex.setComponent(v, slot, segment.twists[lower])
       if (free === 4 || lower === t) continue
       const weight = skinWeight.getComponent(v, slot)
-      skinIndex.setComponent(v, free, segment.samples[lower + 1])
+      skinIndex.setComponent(v, free, segment.twists[lower + 1])
       skinWeight.setComponent(v, free, weight * (t - lower))
       free++
       skinWeight.setComponent(v, slot, weight * (1 - (t - lower)))

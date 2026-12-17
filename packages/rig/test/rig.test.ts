@@ -125,15 +125,15 @@ import { makeCapsule } from './capsule.js'
   // Sweep a transformed sleeve through a half turn, including a change of quaternion sign.
   const copy = clone(scene)
   const joint = copy.getObjectByName('leftHigh')
-  const sleeve = copy.children.find(node => node instanceof THREE.SkinnedMesh)
+  const sleeve = copy.children.find((node) => node instanceof THREE.SkinnedMesh)
   assert.ok(joint instanceof THREE.Bone && sleeve instanceof THREE.SkinnedMesh)
   const barrel = Array.from({ length: capsule.positions.length / 3 }, (_, v) => v)
-    .filter(v => Math.abs(capsule.positions[v * 3 + 1]) < 0.6)
+    .filter((v) => Math.abs(capsule.positions[v * 3 + 1]) < 0.6)
   let previous: THREE.Vector3[] = []
   for (const degrees of [179, 180, -179]) {
     joint.rotation.y = degrees * Math.PI / 180
     copy.updateMatrixWorld(true)
-    const points = barrel.map(v => sleeve.getVertexPosition(v, new THREE.Vector3()))
+    const points = barrel.map((v) => sleeve.getVertexPosition(v, new THREE.Vector3()))
     points.forEach((point, i) => {
       const radius = Math.hypot(point.x + 2, point.z)
       assert.ok(radius > 0.5 && radius < 0.601, `twisted sleeve radius ${radius} at ${degrees}°`)
@@ -141,8 +141,11 @@ import { makeCapsule } from './capsule.js'
     })
     previous = points
   }
-  pose(copy, {})
-  copy.updateMatrixWorld(true)
+  // Complete the turn without resetting the rig. The sleeve must unwind on its own.
+  for (const degrees of [-135, -90, -45, 0]) {
+    joint.rotation.y = degrees * Math.PI / 180
+    copy.updateMatrixWorld(true)
+  }
   for (const v of barrel) {
     const rest = skinned[0].getVertexPosition(v, new THREE.Vector3())
     assert.ok(sleeve.getVertexPosition(v, new THREE.Vector3()).distanceTo(rest) < 1e-5)

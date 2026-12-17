@@ -16,8 +16,6 @@ import { distributeTwist, Twist } from './twist.js'
  * CachedRigLoader does (find them with `object.getObjectByName`). Computes weights in a worker from a snapshot of the
  * current pose, which becomes the bind pose, so animation may continue meanwhile; then replaces each mesh with a
  * THREE.SkinnedMesh at the container's root and removes any previous armature, keeping what hangs off it.
- * Blended single-child segments distribute roll at runtime. Exporting the bind pose to glTF preserves the
- * skin, but a standalone glTF player does not run the roll distribution.
  * Resolution = voxels along the longest axis (default 128). Attachments requiring shear fail before anything changes;
  * bake nonuniform scale into the model first.
  */

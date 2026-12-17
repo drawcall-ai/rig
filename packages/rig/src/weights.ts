@@ -13,7 +13,7 @@ export function weights(object: THREE.Object3D, bone?: string): () => void {
     if (node instanceof THREE.SkinnedMesh) meshes.push(node)
   })
   if (meshes.length === 0) throw new Error('weights() needs a skinned model')
-  const palette = [...new Set(meshes.flatMap((mesh) => mesh.skeleton.bones.filter(bone => !(bone instanceof Twist))))]
+  const palette = [...new Set(meshes.flatMap((mesh) => mesh.skeleton.bones.filter((entry) => !(entry instanceof Twist))))]
   const selected = bone === undefined ? undefined : palette.find((entry) => entry.name === bone)
   if (bone !== undefined && !selected) throw new Error(`weights names unknown bone "${bone}"`)
 
@@ -24,7 +24,7 @@ export function weights(object: THREE.Object3D, bone?: string): () => void {
     const ids = geometry.getAttribute('skinIndex')
     const values = geometry.getAttribute('skinWeight')
     const colors = new Float32Array(ids.count * 3)
-    const controls = mesh.skeleton.bones.map(bone => bone instanceof Twist && bone.parent instanceof THREE.Bone ? bone.parent : bone)
+    const controls = mesh.skeleton.bones.map((entry) => entry instanceof Twist && entry.parent instanceof THREE.Bone ? entry.parent : entry)
     const totals = new Map<THREE.Bone, number>()
     const color = new THREE.Color()
     for (let vertex = 0; vertex < ids.count; vertex++) {
