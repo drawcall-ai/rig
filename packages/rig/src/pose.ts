@@ -2,6 +2,7 @@
 
 import * as THREE from 'three'
 import type { Vec3 } from './vec3.js'
+import { Twist } from './skin/twist.js'
 import { restMatrix, saveRest } from './skin/rest.js'
 
 export interface Pose {
@@ -28,7 +29,9 @@ export function pose(object: THREE.Object3D, { rotations, targets }: Pose): void
   const inSkeleton = new Set([...skeletons].flatMap((skeleton) => skeleton.bones))
   // Traversal order puts parents first, which skeleton order does not promise
   const bones: THREE.Bone[] = []
-  object.traverse((node) => node instanceof THREE.Bone && inSkeleton.has(node) && bones.push(node))
+  object.traverse((node) => {
+    if (node instanceof THREE.Bone && !(node instanceof Twist) && inSkeleton.has(node)) bones.push(node)
+  })
   const names = new Set(bones.map((bone) => bone.name))
   for (const name of [...Object.keys(rotations ?? {}), ...Object.keys(targets ?? {})])
     if (!names.has(name)) throw new Error(`pose names unknown bone "${name}"`)
@@ -53,6 +56,7 @@ export function pose(object: THREE.Object3D, { rotations, targets }: Pose): void
       if (bone.parent) bone.matrix.premultiply(bone.parent.matrixWorld.clone().invert())
     }
     bone.matrix.decompose(bone.position, bone.quaternion, bone.scale)
+    for (const child of bone.children) if (child instanceof Twist) child.angle = 0
     bone.updateMatrixWorld(true)
     if (!local) saveRest(bone)
   }
