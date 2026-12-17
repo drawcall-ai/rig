@@ -37,9 +37,13 @@ export class Twist extends Bone {
   // principal angle by the next quarter turn so repeated circles cannot wind up the skin.
   private twist(angle: number): number {
     const magnitude = Math.abs(angle)
-    if (magnitude <= Math.PI / 2) this.direction = 0
-    else if (!this.direction) this.direction = Math.sign(angle)
-    if (!this.direction || this.direction === Math.sign(angle)) return angle
+    if (magnitude <= Math.PI / 2) {
+      this.direction = 0
+      return angle
+    }
+    const sign = Math.sign(angle)
+    this.direction ||= sign
+    if (this.direction === sign) return angle
     return angle + this.direction * 2 * Math.PI * MathUtils.smoothstep(magnitude, Math.PI / 2, Math.PI)
   }
 }
@@ -67,7 +71,7 @@ interface Segment {
   twists: number[]
 }
 
-function twistsFor(skeleton: Skeleton, index: number): Segment | undefined {
+function addTwists(skeleton: Skeleton, index: number): Segment | undefined {
   const { bones, boneInverses } = skeleton
   const bone = bones[index]
   const children = bone.children.filter((child) => child instanceof Bone)
@@ -100,7 +104,7 @@ function twistsFor(skeleton: Skeleton, index: number): Segment | undefined {
 export function distributeTwist(skeleton: Skeleton, meshes: SkinnedMesh[]): void {
   const segments = new Map<number, Segment>()
   for (const index of blendedBones(skeleton, meshes)) {
-    const segment = twistsFor(skeleton, index)
+    const segment = addTwists(skeleton, index)
     if (segment) segments.set(index, segment)
   }
   if (!segments.size) return
