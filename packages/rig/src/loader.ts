@@ -13,9 +13,9 @@ import { checkMasks, type Masks } from './skin/mask.js'
 
 export interface RigRequest {
   /**
-   * Creates the model to rig, a container such as a glTF scene, unscaled at the origin. Write it inline in the load:
-   * the cache plugin warms it from its source in Node, so it may use only globals, its own declarations and what it imports
-   * dynamically.
+   * Creates the model to rig, a container such as a glTF scene, unscaled at the origin; an armature it already has is
+   * replaced. Write it inline in the load: the cache plugin warms it from its source in Node, so it may use only globals,
+   * its own declarations and what it imports dynamically.
    */
   object: () => Object3D | Promise<Object3D>
   /**
@@ -35,6 +35,7 @@ export interface RigRequest {
   /**
    * Brush strokes in world space per mask name, painting which vertices the skeleton's chains of that `mask` deform,
    * such as a skirt's chains. A soft `falloff` blends into the body's skinning; a hard edge between 0 and 1 cuts the mesh.
+   * Strokes paint space as well: the body's bones do not reach through space a mask fills completely.
    */
   mask?: Masks
 }
@@ -42,6 +43,10 @@ export interface RigRequest {
 export interface RigResult {
   /** The created object, its meshes replaced by skinned meshes bound to the new skeleton. */
   object: Object3D
+  /**
+   * The bones rest unturned, except the face rig's, so a rotation is the turn from the bind pose. Unnamed bones among
+   * them carry weights that spread limb twist, and follow their parents by themselves.
+   */
   skeleton: Skeleton
   report: SkinReport
   /** The face rig's shapes and landmark deviations, when the request has `face`; its bones (FACE_BONES) are in `skeleton`. */

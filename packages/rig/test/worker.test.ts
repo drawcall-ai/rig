@@ -14,7 +14,7 @@ const skeleton: SkeletonBone[] = [
 ]
 const rigid: SkeletonBone[] = [{ name: 'body', position: [0, 0, 0], pieces: [0] }]
 // Fresh per job: the worker takes ownership of the buffers
-const unmasked = () => ({ painted: [], copies: new Uint32Array() })
+const unmasked = () => ({ masks: {}, painted: [], copies: new Uint32Array() })
 const expected = await compute(mesh.positions, mesh.indices, skeleton, 32, unmasked())
 const expectedRigid = await compute(mesh.positions, mesh.indices, rigid, 32, unmasked())
 const run = (bones = skeleton) => computeWeights(mesh.positions.slice(), mesh.indices.slice(), bones, 32, unmasked())

@@ -10,7 +10,7 @@ import { segmentDistanceSq, type Vec3 } from '../vec3.js'
 import { boneLength, boneLines, resolveSkeleton, type ResolvedBone, type SkeletonBone } from './skeleton.js'
 import { solve, type BoneLine } from './solve.js'
 import { skinWarnings } from './warnings.js'
-import type { MaskData, Painted } from './mask.js'
+import { paint, type MaskData, type Masks, type Painted } from './mask.js'
 
 export interface BoneReport {
   name: string
@@ -51,15 +51,15 @@ export interface SkinSolution {
 /**
  * Skin weights for a triangle soup in world space. Explicit pieces bind rigidly; deforming segments use voxel
  * weights, so a fully rigid skeleton needs no voxelization. Each painted mask is solved against its chains and their
- * anchors only, the body against the unmasked bones, and every vertex blends them by its mask values. Weight slots
- * index `skeleton`.
+ * anchors only, the body against the unmasked bones in the space the strokes leave it, and every vertex blends them by
+ * its mask values. Weight slots index `skeleton`.
  */
 export async function computeWeights(
   positions: Float32Array,
   indices: Uint32Array,
   skeleton: readonly SkeletonBone[],
   resolution: number,
-  { painted, copies }: MaskData,
+  { masks, painted, copies }: MaskData,
 ): Promise<SkinSolution> {
   const bones = resolveSkeleton(skeleton)
   const { closed, volume } = solid(positions, indices)
@@ -79,12 +79,12 @@ export async function computeWeights(
   const voxels = computeVoxelVolume(positions, indices, resolution)
   const unreached = new Set<number>()
   // Vertices no line of a solve reached go to its nearest line; pieces are settled and do not count
-  const solveFor = async (own: BoneLine[], factor?: Float32Array) => {
-    const solved = await solve(positions, voxels, own)
+  const solveFor = async (own: BoneLine[], factor?: Float32Array, space = voxels) => {
+    const solved = await solve(positions, space, own)
     bindUnreached(positions, solved.skinIndices, solved.skinWeights, own, (v) => !owners.has(v) && (factor ? factor[v] > 0 : true), unreached)
     return solved
   }
-  const { skinIndices, skinWeights } = painted.length === 0 ? await solveFor(lines) : blend(count, await maskedParts(bones, lines, painted, solveFor))
+  const { skinIndices, skinWeights } = painted.length === 0 ? await solveFor(lines) : blend(count, await maskedParts(bones, lines, painted, unpainted(voxels, masks), solveFor))
   bindPieces(owners, skinIndices, skinWeights)
   const reports = boneReports(bones, positions, skinIndices, skinWeights, voxels)
   const warnings = skinWarnings({ bones, lines, positions, volume: voxels, resolution, skinIndices, skinWeights, reports, pinned, unreached: unreached.size })
@@ -99,14 +99,15 @@ interface Part {
 }
 
 /**
- * Each mask solved with its chains plus their anchors, and the body with the unmasked bones: mask values weigh
+ * Each mask solved with its chains plus their anchors, and the body with the unmasked bones in `bodySpace`: mask values weigh
  * their solves, and the body gets what they leave (nothing where they sum past 1; blending normalizes the rest).
  */
 async function maskedParts(
   bones: ResolvedBone[],
   lines: BoneLine[],
   masks: readonly Painted[],
-  solveFor: (lines: BoneLine[], factor: Float32Array) => Promise<{ skinIndices: Uint16Array; skinWeights: Float32Array }>,
+  bodySpace: VoxelVolume,
+  solveFor: (lines: BoneLine[], factor: Float32Array, space?: VoxelVolume) => Promise<{ skinIndices: Uint16Array; skinWeights: Float32Array }>,
 ): Promise<Part[]> {
   const count = masks[0].values.length
   const total = new Float32Array(count)
@@ -122,7 +123,7 @@ async function maskedParts(
   if (body.some((value) => value > 0)) {
     const unmasked = lines.filter((line) => bones[line.boneIndex].inMask === undefined)
     if (unmasked.length === 0) throw new Error('masks leave vertices to the body, but every deforming bone is masked')
-    parts.push({ ...(await solveFor(unmasked, body)), factor: body })
+    parts.push({ ...(await solveFor(unmasked, body, bodySpace)), factor: body })
   }
   return parts
 }
@@ -236,4 +237,22 @@ function insideFraction(voxels: VoxelVolume, bone: ResolvedBone): number {
     if (isInside(voxels, cellAt(voxels, [0, 1, 2].map((a) => start[a] + (end[a] - start[a]) * t)))) inside++
   }
   return inside / (steps + 1)
+}
+
+/**
+ * The cells the masks leave to the body: strokes paint space as they paint vertices, so a garment's filled inside does
+ * not join the limbs it covers, such as two boots under a skirt.
+ */
+function unpainted(voxels: VoxelVolume, masks: Masks): VoxelVolume {
+  const { min, cellSize, dimensions: [, dimY, dimZ], insideIndices } = voxels
+  const centers = new Float32Array(insideIndices.length * 3)
+  insideIndices.forEach((idx, i) => {
+    const x = Math.floor(idx / (dimY * dimZ)), y = Math.floor(idx / dimZ) % dimY, z = idx % dimZ
+    centers.set([min[0] + (x + 0.5) * cellSize, min[1] + (y + 0.5) * cellSize, min[2] + (z + 0.5) * cellSize], i * 3)
+  })
+  const total = new Float32Array(insideIndices.length)
+  for (const { values } of paint(masks, centers)) values.forEach((value, i) => { total[i] += value })
+  const isInsideFlat = voxels.isInsideFlat.slice()
+  insideIndices.forEach((idx, i) => { if (total[i] >= 1) isInsideFlat[idx] = 0 })
+  return { ...voxels, isInsideFlat, insideIndices: insideIndices.filter((idx) => isInsideFlat[idx]) }
 }
