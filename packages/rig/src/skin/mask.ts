@@ -14,8 +14,8 @@ export type Shape =
 
 /**
  * One brush stroke. Strokes apply in order, each mixing the mask toward `value` (default 1; 0 erases).
- * `falloff` is the width of the soft edge outside the shape (default 0: a hard edge, which cuts the mesh where it
- * runs from 0 to 1).
+ * `falloff` is the width of a soft edge around the shape on every side (default 0: a hard edge). The mesh is cut along
+ * the triangles where an edge runs from 0 to 1, so a hard edge follows them and a soft edge narrower than them cuts too.
  */
 export type Stroke = Shape & { readonly value?: number; readonly falloff?: number }
 
@@ -28,8 +28,9 @@ export interface Painted {
   values: Float32Array<ArrayBuffer>
 }
 
-/** What the solve needs of the masks: their values, and the vertices their cut copied. */
+/** What the solve needs of the masks: their strokes, their values, and the vertices their cut copied. */
 export interface MaskData {
+  masks: Masks
   painted: Painted[]
   copies: Uint32Array<ArrayBuffer>
 }
@@ -89,7 +90,7 @@ function outside(stroke: Stroke): (positions: Float32Array, offset: number) => n
   return (positions, offset) => Math.max(0, Math.sqrt(segmentDistanceSq(positions, offset, start, end)) - radius)
 }
 
-export interface CutSoup extends MaskData {
+export interface CutSoup extends Omit<MaskData, 'masks'> {
   positions: Float32Array<ArrayBuffer>
   indices: Uint32Array<ArrayBuffer>
   /** First vertex of each mesh, as in Soup. */

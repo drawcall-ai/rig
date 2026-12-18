@@ -36,6 +36,7 @@ const skeleton: SkeletonBone[] = [...body, ...chains]
   ]
   const count = capsule.positions.length / 3
   const solve = (value: number) => computeWeights(capsule.positions, capsule.indices, bones, 32, {
+    masks: {},
     painted: [{ name: 'flap', values: new Float32Array(count).fill(value) }],
     copies: new Uint32Array(),
   })
@@ -82,6 +83,7 @@ const skeleton: SkeletonBone[] = [...body, ...chains]
   const capsule = makeCapsule()
   const count = capsule.positions.length / 3
   const overlap = await computeWeights(capsule.positions, capsule.indices, twoMasks, 32, {
+    masks: {},
     painted: ['front', 'back'].map((name) => ({ name, values: new Float32Array(count).fill(0.6) })),
     copies: new Uint32Array(),
   })
@@ -110,8 +112,9 @@ const skeleton: SkeletonBone[] = [...body, ...chains]
 }
 
 // A cut skirt loads from the cache as computed: the hard edge at the boots cuts without removing triangles,
-// the skirt takes weights only from its chains and their anchor, and the legs no longer move it. A rigid strip
-// one or two vertices larger than the dress stays piece 0, although the cut's copies make the dress larger.
+// the skirt takes weights only from its chains and their anchor, its filled inside does not join the boots, and the legs
+// no longer move it. A rigid strip one or two vertices larger than the dress stays piece 0, although the cut's copies
+// make the dress larger.
 const directory = await mkdtemp(join(tmpdir(), 'rig-mask-'))
 const cwd = process.cwd()
 try {
@@ -169,7 +172,11 @@ try {
   const position = bound.getAttribute('position')
   for (let v = 0; v < count; v++) {
     if (position.getY(v) > 1) assert.equal(share(v, skirt), 0, 'vertices above the mask ignore the chains')
-    if (position.getY(v) < 0.3) assert.ok(share(v, skirt) === 0 || share(v, leg) === 0, 'the hem and boots do not share weights')
+    if (position.getY(v) < 0.3) {
+      assert.ok(share(v, skirt) === 0 || share(v, leg) === 0, 'the hem and boots do not share weights')
+      const crossed = Math.min(share(v, (name) => name.startsWith('Left')), share(v, (name) => name.startsWith('Right')))
+      assert.ok(crossed < 0.05, 'the skirt between the boots does not join their legs')
+    }
   }
 
   const skinned = () => {

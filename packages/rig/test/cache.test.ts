@@ -132,7 +132,7 @@ try {
   const branched = [bones[0], { name: 'side', parent: 'body', position: [0.1, 0, 0], pieces: [] }, bones[1]] as const
   await new CachedRigLoader().loadAsync({ object: capsule, skeleton: branched, resolution: 16 }).then((result) => result.dispose())
   const entries = await readdir(join(directory, 'public', '_cache', 'entries'))
-  assert.ok(entries.includes('7d38d84b092b6882444ebf17a222d4225e11072953f08ff8086a052138c26fba'), 'the key of an unmasked rig is stable')
+  assert.ok(entries.includes('690e28efa4f4872e4e6ccdf1098450c34cb4871463f0dc1d84c0adb56d999720'), 'the key of an unmasked rig is stable')
   mesh.positions[0] += 0.01
   await procedural().then((result) => result.dispose())
   assert.equal(jobs, 7, 'a geometry change invalidates')

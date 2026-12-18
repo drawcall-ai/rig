@@ -59,7 +59,7 @@ export async function bind(
     bound.morphTargetDictionary = mesh.morphTargetDictionary && { ...mesh.morphTargetDictionary }
     return { mesh, bound, offset, count }
   })
-  const { skinIndices, skinWeights, report } = await solve(soup.positions, soup.indices, worldSkeleton, resolution, { painted: soup.painted, copies: soup.copies })
+  const { skinIndices, skinWeights, report } = await solve(soup.positions, soup.indices, worldSkeleton, resolution, { masks, painted: soup.painted, copies: soup.copies })
   const three = new THREE.Skeleton(bones, inverses)
   for (const { mesh, bound, offset, count } of prepared) {
     bound.geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices.slice(offset * 4, (offset + count) * 4), 4))

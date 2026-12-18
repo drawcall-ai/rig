@@ -17,7 +17,7 @@ export function cachedWeights(geometry: string, masks: Masks, pieces = (bones: r
     const vertices = positions.length / 3
     const entry = new CacheEntry({
       // Bump for solver or format changes.
-      version: '@drawcall/rig/weights@4',
+      version: '@drawcall/rig/weights@5',
       inputs: {
         geometry,
         resolution,
