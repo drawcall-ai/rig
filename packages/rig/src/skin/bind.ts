@@ -89,6 +89,7 @@ function toSkeletonBone(bone: THREE.Bone, root: THREE.Bone): SkeletonBone {
     position: bone.getWorldPosition(new THREE.Vector3()).toArray(),
     pieces: piecesOf(bone),
     mask: maskOf(bone),
+    falloff: falloffOf(bone),
   }
 }
 
@@ -97,6 +98,13 @@ function maskOf(bone: THREE.Bone): string | undefined {
   const value: unknown = bone.userData.mask
   if (value === undefined || typeof value === 'string') return value
   throw new Error(`bone "${bone.name}".userData.mask must be a mask name, got ${JSON.stringify(value)}`)
+}
+
+/** bone.userData.falloff, which boneTree() copies from the skeleton. */
+function falloffOf(bone: THREE.Bone): number | undefined {
+  const value: unknown = bone.userData.falloff
+  if (value === undefined || typeof value === 'number') return value
+  throw new Error(`bone "${bone.name}".userData.falloff must be a number, got ${JSON.stringify(value)}`)
 }
 
 /**

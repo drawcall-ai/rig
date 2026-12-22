@@ -27,6 +27,11 @@ export interface SkeletonBone {
    * and the chain, and every other vertex ignores the chain.
    */
   readonly mask?: string
+  /**
+   * How far, in model units, other bones blend into the part of the solid nearest this bone; deeper in, it follows
+   * this bone alone. It only narrows the solver's own blend, and less than a voxel acts as 0.
+   */
+  readonly falloff?: number
 }
 
 export interface ResolvedBone extends SkeletonBone {
@@ -84,6 +89,9 @@ export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] 
     if (bone.mask !== undefined && bone.parentIndex < 0) {
       throw new Error(`bone "${bone.name}" starts mask "${bone.mask}" but has no parent to anchor it`)
     }
+    if (bone.falloff !== undefined && !(bone.falloff >= 0 && bone.deform)) {
+      throw new Error(`bone "${bone.name}" has falloff ${bone.falloff}; it must be 0 or more, on a bone with a child joint and no pieces`)
+    }
     for (let j = i; j >= 0 && bone.inMask === undefined; j = resolved[j].parentIndex) bone.inMask = resolved[j].mask
   }
   for (const name of new Set(resolved.map((bone) => bone.inMask))) {
@@ -98,7 +106,7 @@ export function resolveSkeleton(bones: readonly SkeletonBone[]): ResolvedBone[] 
 }
 
 export function boneLines(bones: ResolvedBone[]): BoneLine[] {
-  return bones.flatMap((bone, boneIndex) => (bone.deform ? [{ start: bone.position, end: bone.tail, boneIndex }] : []))
+  return bones.flatMap((bone, boneIndex) => (bone.deform ? [{ start: bone.position, end: bone.tail, boneIndex, falloff: bone.falloff }] : []))
 }
 
 /** Length of the bone's segment, joint to tail. */

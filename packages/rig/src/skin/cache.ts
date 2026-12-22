@@ -22,8 +22,8 @@ export function cachedWeights(geometry: string, masks: Masks, pieces = (bones: r
         geometry,
         resolution,
         three: REVISION,
-        // Only masked rigs add mask fields, so unmasked rigs keep their cached weights
-        skeleton: bones.map(({ name, parent, position, pieces, mask }) => ({ name, parent: parent ?? null, position: rounded(position), pieces: pieces ?? null, ...(mask === undefined ? {} : { mask }) })),
+        // Masks and falloffs add fields only where used, so rigs without them keep their cached weights
+        skeleton: bones.map(({ name, parent, position, pieces, mask, falloff }) => ({ name, parent: parent ?? null, position: rounded(position), pieces: pieces ?? null, ...(mask === undefined ? {} : { mask }), ...(falloff === undefined ? {} : { falloff: rounded([falloff])[0] }) })),
         ...(Object.keys(masks).length === 0 ? {} : { masks }),
       },
       compute: async () => ({ 'weights.bin': encode(await computeWeights(positions, indices, pieces(bones), resolution, maskData)) }),

@@ -15,6 +15,8 @@ export interface BoneLine {
   end: Vec3
   /** Joint index written to JOINTS_0. */
   boneIndex: number
+  /** See SkeletonBone.falloff. */
+  falloff?: number
 }
 
 /** Per inside voxel, up to 4 bones and their weights. */
@@ -28,6 +30,8 @@ export interface WeightBuffers {
 export interface PreparedSolve {
   grid: Pick<VoxelVolume, 'dimensions' | 'isInsideFlat' | 'insideIndices'> & { flatToLocal: Uint32Array }
   initial: WeightBuffers
+  /** The blur changes only the first `free` inside cells. */
+  free: number
 }
 
 /** Bone indices are stored as bytes in the sparse weights. */
@@ -70,28 +74,18 @@ function assign(volume: VoxelVolume, lines: BoneLine[]): PreparedSolve {
   const bestDist = new Float64Array(count).fill(Infinity)
   const bestBone = new Int16Array(count).fill(-1)
 
-  for (const { start: [sx, sy, sz], end, boneIndex } of lines) {
+  /** Fills `dist` with each cell's distance, in cells through the solid, from the nearest of `seeds`. */
+  const flood = (seeds: Iterable<number>): void => {
     dist.fill(Infinity)
     queued.fill(0)
     let tail = 0
-    const seed = (px: number, py: number, pz: number): void => {
-      const x = Math.floor((px - minX) / cellSize)
-      const y = Math.floor((py - minY) / cellSize)
-      const z = Math.floor((pz - minZ) / cellSize)
-      if (x < 0 || x >= dimX || y < 0 || y >= dimY || z < 0 || z >= dimZ) return
-      const idx = x * dimYZ + y * dimZ + z
-      if (!isInsideFlat[idx] || dist[flatToLocal[idx]] === 0) return
-      dist[flatToLocal[idx]] = 0
-      queued[flatToLocal[idx]] = 1
+    for (const idx of seeds) {
+      const local = flatToLocal[idx]
+      if (queued[local]) continue
+      dist[local] = 0
+      queued[local] = 1
       queue[tail++] = idx
     }
-    const lineX = end[0] - sx, lineY = end[1] - sy, lineZ = end[2] - sz
-    const len2 = lineX * lineX + lineY * lineY + lineZ * lineZ
-    const len = Math.sqrt(len2)
-    // Seed every cell the line passes, sampled at half-cell steps
-    const [ux, uy, uz] = len < EPSILON ? [0, 0, 0] : [lineX / len, lineY / len, lineZ / len]
-    for (let t = 0; t <= len; t += cellSize * 0.5) seed(sx + ux * t, sy + uy * t, sz + uz * t)
-
     // FIFO over inside voxels, each enqueued once
     for (let head = 0; head < tail; head++) {
       const idx = queue[head]
@@ -112,6 +106,26 @@ function assign(volume: VoxelVolume, lines: BoneLine[]): PreparedSolve {
         queue[tail++] = next
       }
     }
+  }
+
+  for (const { start: [sx, sy, sz], end, boneIndex } of lines) {
+    const seeds: number[] = []
+    const seed = (px: number, py: number, pz: number): void => {
+      const x = Math.floor((px - minX) / cellSize)
+      const y = Math.floor((py - minY) / cellSize)
+      const z = Math.floor((pz - minZ) / cellSize)
+      if (x < 0 || x >= dimX || y < 0 || y >= dimY || z < 0 || z >= dimZ) return
+      const idx = x * dimYZ + y * dimZ + z
+      if (isInsideFlat[idx]) seeds.push(idx)
+    }
+    const lineX = end[0] - sx, lineY = end[1] - sy, lineZ = end[2] - sz
+    const len2 = lineX * lineX + lineY * lineY + lineZ * lineZ
+    const len = Math.sqrt(len2)
+    // Seed every cell the line passes, sampled at half-cell steps
+    const [ux, uy, uz] = len < EPSILON ? [0, 0, 0] : [lineX / len, lineY / len, lineZ / len]
+    for (let t = 0; t <= len; t += cellSize * 0.5) seed(sx + ux * t, sy + uy * t, sz + uz * t)
+
+    flood(seeds)
 
     // Fold into the running best, penalizing voxels that lie along the line's direction rather than beside it
     const inverse = len > EPSILON ? 1 / len : 0
@@ -143,14 +157,28 @@ function assign(volume: VoxelVolume, lines: BoneLine[]): PreparedSolve {
     }
   }
 
+  // Cells deeper in their bone than its falloff go last, where the blur leaves them
+  const pinned = new Uint8Array(count)
+  for (const { boneIndex, falloff } of lines) {
+    if (falloff === undefined) continue
+    flood(insideIndices.filter((_, local) => bestBone[local] !== boneIndex))
+    for (let local = 0; local < count; local++) if (bestBone[local] === boneIndex && dist[local] * cellSize > falloff) pinned[local] = 1
+  }
+  const locals = Uint32Array.from({ length: count }, (_, local) => local)
+  const free = locals.filter((local) => !pinned[local])
+  const order = [...free, ...locals.filter((local) => pinned[local])]
+  const ordered = Uint32Array.from(order, (local) => insideIndices[local])
+  ordered.forEach((idx, local) => { flatToLocal[idx] = local })
+
   const initial: WeightBuffers = { bones: new Uint8Array(count * 4), weights: new Float32Array(count * 4), count: new Uint8Array(count) }
   for (let local = 0; local < count; local++) {
-    if (bestBone[local] < 0) continue
-    initial.bones[local * 4] = bestBone[local]
+    const bone = bestBone[order[local]]
+    if (bone < 0) continue
+    initial.bones[local * 4] = bone
     initial.weights[local * 4] = 1
     initial.count[local] = 1
   }
-  return { grid: { dimensions, isInsideFlat, insideIndices, flatToLocal }, initial }
+  return { grid: { dimensions, isInsideFlat, insideIndices: ordered, flatToLocal }, initial, free: free.length }
 }
 
 /** Each vertex's nearest inside cell's weights, strongest first, equal weights in ascending bone order. */

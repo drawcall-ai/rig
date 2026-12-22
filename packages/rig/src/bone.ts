@@ -16,7 +16,7 @@ export function bone(name: string, world: Vec3, parent?: THREE.Bone): THREE.Bone
 
 /**
  * The root of the bone tree a serialized skeleton describes, ready for bind(): one bone() per entry at its absolute
- * position, linked by parent name, with copies of its `pieces` and `mask` in `userData`. Validates the skeleton and
+ * position, linked by parent name, with copies of its `pieces`, `mask` and `falloff` in `userData`. Validates the skeleton and
  * requires exactly one root.
  */
 export function boneTree(skeleton: readonly SkeletonBone[]): THREE.Bone {
@@ -27,6 +27,7 @@ export function boneTree(skeleton: readonly SkeletonBone[]): THREE.Bone {
     const result = bone(entry.name, entry.position)
     if (entry.pieces) result.userData.pieces = entry.pieces.slice()
     if (entry.mask !== undefined) result.userData.mask = entry.mask
+    if (entry.falloff !== undefined) result.userData.falloff = entry.falloff
     return result
   })
   resolved.forEach((entry, index) => {
