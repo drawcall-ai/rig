@@ -76,6 +76,8 @@ function addTwists(skeleton: Skeleton, index: number): Segment | undefined {
   const bone = bones[index]
   const children = bone.children.filter((child) => child instanceof Bone)
   if (children.length !== 1 || !(bone.parent instanceof Bone)) return
+  // A segment ending in a tip joint is a chain's last part, such as a skull, which turns as one piece
+  if (!children[0].children.some((child) => child instanceof Bone)) return
   const inverse = boneInverses[index]
   const end = boneInverses[bones.indexOf(children[0])]
   const parent = boneInverses[bones.indexOf(bone.parent)]
@@ -100,7 +102,7 @@ function addTwists(skeleton: Skeleton, index: number): Segment | undefined {
   return { axis: axis.multiplyScalar(steps / axis.lengthSq()), twists }
 }
 
-/** Spread axial rotation over single-child segments that blend with their parent. */
+/** Spread axial rotation over single-child segments between two others that blend with their parent. */
 export function distributeTwist(skeleton: Skeleton, meshes: SkinnedMesh[]): void {
   const segments = new Map<number, Segment>()
   for (const index of blendedBones(skeleton, meshes)) {

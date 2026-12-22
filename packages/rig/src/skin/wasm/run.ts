@@ -8,7 +8,7 @@ export interface Task {
   module: WebAssembly.Module
   memory: WebAssembly.Memory
   dimensions: readonly [number, number, number]
-  insideCount: number
+  free: number
   inside: number
   indices: number
   map: number
@@ -29,8 +29,8 @@ export async function run(task: Task): Promise<number> {
   stack.value = task.stack
   const state = new Int32Array(task.memory.buffer, task.control, 4)
   const changes = new Float64Array(task.memory.buffer, task.control + 16, task.workers)
-  const begin = Math.floor(task.insideCount * task.index / task.workers)
-  const end = Math.floor(task.insideCount * (task.index + 1) / task.workers)
+  const begin = Math.floor(task.free * task.index / task.workers)
+  const end = Math.floor(task.free * (task.index + 1) / task.workers)
   let iterations = 0
 
   for (let iter = 0; iter < task.cap; iter++) {

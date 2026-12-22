@@ -12,7 +12,7 @@ function compile(base64: string): Promise<WebAssembly.Module> {
 }
 
 /** Lays out the grid and two weight buffers in one WASM memory, shared between `workers` tasks when there are several. */
-export async function prepare({ grid, initial }: PreparedSolve, workers: number, cap: number) {
+export async function prepare({ grid, initial, free }: PreparedSolve, workers: number, cap: number) {
   const arrays = [grid.isInsideFlat, grid.insideIndices, grid.flatToLocal, initial.bones, initial.weights, initial.count]
   // The linker reserves two pages for the kernel's static data and initial stack.
   let size = 2 * PAGE
@@ -21,8 +21,9 @@ export async function prepare({ grid, initial }: PreparedSolve, workers: number,
     size = offset + bytes
     return offset
   }
-  // Fresh WASM memory already zeros the second weight buffers.
-  const offsets = [...arrays, ...arrays.slice(3)].map((array) => reserve(array.byteLength))
+  // Both weight buffers start with the initial weights, since the blur writes only free cells.
+  arrays.push(...arrays.slice(3))
+  const offsets = arrays.map((array) => reserve(array.byteLength))
   const [inside, indices, map] = offsets
   const a = { bones: offsets[3], weights: offsets[4], count: offsets[5] }
   const b = { bones: offsets[6], weights: offsets[7], count: offsets[8] }
@@ -35,7 +36,7 @@ export async function prepare({ grid, initial }: PreparedSolve, workers: number,
   arrays.forEach((array, index) => heap.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offsets[index]))
   const insideCount = grid.insideIndices.length
   const tasks: Task[] = Array.from({ length: workers }, (_, index) => ({
-    module, memory, dimensions: grid.dimensions, insideCount, inside, indices, map,
+    module, memory, dimensions: grid.dimensions, free, inside, indices, map,
     a, b, stack: stacks + (index + 1) * PAGE, control, index, workers, cap,
   }))
   return {

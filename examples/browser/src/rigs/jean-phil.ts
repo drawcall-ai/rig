@@ -11,7 +11,7 @@ export const jeanPhil = () => new CachedRigLoader().loadAsync({
     {"name": "Spine1", "parent": "Spine", "position": [-0.01, 0.11, 0]},
     {"name": "Spine2", "parent": "Spine1", "position": [-0.015, 0.19, 0]},
     {"name": "Neck", "parent": "Spine2", "position": [-0.02, 0.3, 0]},
-    {"name": "Head", "parent": "Neck", "position": [-0.005, 0.36, 0]},
+    {"name": "Head", "parent": "Neck", "position": [-0.005, 0.36, 0], "falloff": 0.011},
     {"name": "HeadTop_End", "parent": "Head", "position": [0, 0.49, 0]},
     {"name": "LeftChestSide", "parent": "Spine2", "position": [-0.005, 0.22, -0.09]},
     {"name": "LeftChestSide_End", "parent": "LeftChestSide", "position": [0, 0.11, -0.08]},

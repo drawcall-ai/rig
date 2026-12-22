@@ -28,7 +28,7 @@ function fixture(dimensions: [number, number, number] = [5, 4, 3]): PreparedSolv
       initial.weights[local * 4 + slot] = (slot + 1) / (count * (count + 1) / 2)
     }
   }
-  return { grid: { dimensions, isInsideFlat, insideIndices, flatToLocal }, initial }
+  return { grid: { dimensions, isInsideFlat, insideIndices, flatToLocal }, initial, free: insideIndices.length }
 }
 
 

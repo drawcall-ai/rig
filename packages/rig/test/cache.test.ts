@@ -133,9 +133,11 @@ try {
   await new CachedRigLoader().loadAsync({ object: capsule, skeleton: branched, resolution: 16 }).then((result) => result.dispose())
   const entries = await readdir(join(directory, 'public', '_cache', 'entries'))
   assert.ok(entries.includes('690e28efa4f4872e4e6ccdf1098450c34cb4871463f0dc1d84c0adb56d999720'), 'the key of an unmasked rig is stable')
+  await new CachedRigLoader().loadAsync({ object: capsule, skeleton: [{ ...bones[0], falloff: 0 }, bones[1]], resolution: 16 }).then((result) => result.dispose())
+  assert.equal(jobs, 7, 'a falloff is part of the computation')
   mesh.positions[0] += 0.01
   await procedural().then((result) => result.dispose())
-  assert.equal(jobs, 7, 'a geometry change invalidates')
+  assert.equal(jobs, 8, 'a geometry change invalidates')
   console.log('rig cache hits, independent results, ownership and geometry/settings invalidation ok')
 } finally {
   Worker.prototype.postMessage = post

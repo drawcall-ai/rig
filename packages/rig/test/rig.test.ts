@@ -68,7 +68,10 @@ import { makeCapsule } from './capsule.js'
   assert.equal(pieces(scene).length, 2, 'two separate capsules')
   const leftLow = bone('leftLow', [-2, 0.3, 0])
   const leftHigh = bone('leftHigh', [-2, 2, 0], leftLow)
-  bone('leftHigh_end', [-2, 3.7, 0], leftHigh)
+  // A joint past the segment lets it spread twist; it takes no weights
+  const leftTop = bone('leftTop', [-2, 3.7, 0], leftHigh)
+  leftTop.userData.pieces = []
+  bone('leftTop_end', [-2, 3.9, 0], leftTop)
   // The right capsule is one rigid piece
   const prop = bone('prop', [2, 2, 0], leftLow)
   prop.userData.pieces = [pieces(scene).find((p) => p.center[0] > 0)?.index]
@@ -76,7 +79,7 @@ import { makeCapsule } from './capsule.js'
   const report = await rigged(scene, leftLow, 64)
   assert.deepEqual(report.warnings, [])
   const byName = new Map(report.bones.map((b) => [b.name, b]))
-  assert.equal(byName.get('leftHigh_end')?.vertices, 0, 'end bones get no weights')
+  assert.equal(byName.get('leftTop')?.vertices, 0, 'joints without a segment get no weights')
   assert.equal(byName.get('prop')?.vertices, capsule.positions.length / 3, 'prop owns the right capsule whole')
   for (const name of ['leftLow', 'leftHigh']) assert.ok((byName.get(name)?.vertices ?? 0) > 500, `${name} drives the left capsule`)
 
@@ -154,6 +157,27 @@ import { makeCapsule } from './capsule.js'
   }
 
   console.log('capsule scene ok')
+}
+
+// A head turns as one piece from its falloff up, while the neck still blends into it below
+{
+  const geometry = new THREE.CapsuleGeometry(0.3, 1.4, 10, 36, 34)
+  const model = new THREE.Group().add(new THREE.Mesh(geometry))
+  await rigged(model, [
+    { name: 'Chest', position: [0, -0.9, 0] },
+    { name: 'Neck', parent: 'Chest', position: [0, -0.4, 0] },
+    { name: 'Head', parent: 'Neck', position: [0, 0, 0], falloff: 0.15 },
+    { name: 'Head_End', parent: 'Head', position: [0, 0.9, 0] },
+  ], 64)
+  pose(model, { rotations: { Head: [0, 0.8, 0] } })
+  const [skinned] = model.children.filter((child) => child instanceof THREE.SkinnedMesh)
+  const drifts = Array.from({ length: geometry.attributes.position.count }, (_, v) => {
+    const rest = new THREE.Vector3().fromBufferAttribute(geometry.attributes.position, v)
+    const posed = skinned.getVertexPosition(v, new THREE.Vector3())
+    return { y: rest.y, drift: posed.distanceTo(rest.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.8)) }
+  })
+  assert.ok(drifts.every(({ y, drift }) => y < 0.2 || drift < 1e-6), 'the head follows its joint exactly')
+  assert.ok(drifts.some(({ y, drift }) => y > 0.05 && drift > 0.01), 'the neck blends into the falloff')
 }
 
 // Low-poly tube with vertex rings at y = 0..4: flat caps (the top one on the bounding plane) must fill the
